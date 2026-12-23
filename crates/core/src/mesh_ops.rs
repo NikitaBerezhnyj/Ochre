@@ -201,7 +201,7 @@ fn inset_polygon(points: &[Vector], amount: f32) -> Result<Vec<Vector>, Error> {
     let up = unit(normal(points));
     let side = |i: usize| unit(sub(points[(i + 1) % n], points[i]));
     let mut inner = Vec::with_capacity(n);
-    for i in 0..n {
+    for (i, &corner) in points.iter().enumerate() {
         let (before, after) = (side((i + n - 1) % n), side(i));
         if dot(cross(before, after), up) < -1e-3 {
             return Err(Error::new("only convex faces can be inset"));
@@ -212,7 +212,7 @@ fn inset_polygon(points: &[Vector], amount: f32) -> Result<Vec<Vector>, Error> {
         if spread < 1e-6 {
             return Err(Error::new("the face is too thin to inset"));
         }
-        inner.push(add(points[i], add(a, b).map(|c| c * amount / spread)));
+        inner.push(add(corner, add(a, b).map(|c| c * amount / spread)));
     }
     let collapses = (0..n).any(|i| dot(sub(inner[(i + 1) % n], inner[i]), side(i)) <= 1e-6);
     if collapses {
@@ -235,6 +235,132 @@ pub(crate) fn mirror(part: &mut Part) {
     t.position[0] = -t.position[0];
     t.rotation[1] = -t.rotation[1];
     t.rotation[2] = -t.rotation[2];
+}
+
+pub(crate) fn bevel(part: &mut Part, amount: f32) -> Result<(), Error> {
+    check_amount(amount)?;
+    // The face on the left of each directed edge.
+    let sides = check_bevellable(part)?;
+
+    let mut vertices = Vec::new();
+    // For each face, the new index of each of its old vertices.
+    let mut corners = Vec::new();
+    for face in &part.faces {
+        let inner = inset_polygon(&points(part, &face.vertices), amount)
+            .map_err(|e| Error::new(format!("face {}: {e}", face.id)))?;
+        let new = (vertices.len()..).zip(&face.vertices);
+        corners.push(new.map(|(i, &v)| (v, i)).collect::<HashMap<_, _>>());
+        vertices.extend(inner);
+    }
+
+    let mut added = Vec::new();
+    for (f, face) in part.faces.iter().enumerate() {
+        for (a, b) in edges(face).filter(|(a, b)| a < b) {
+            let g = sides[&(b, a)];
+            added.push(vec![
+                corners[f][&b],
+                corners[f][&a],
+                corners[g][&a],
+                corners[g][&b],
+            ]);
+        }
+    }
+    for v in 0..part.vertices.len() {
+        let Some(first) = part.faces.iter().position(|f| f.vertices.contains(&v)) else {
+            continue;
+        };
+        let mut corner = Vec::new();
+        let mut f = first;
+        loop {
+            corner.push(corners[f][&v]);
+            // The next face round the vertex is across the side that arrives at it.
+            let (from, _) = edges(&part.faces[f])
+                .find(|e| e.1 == v)
+                .expect("every face here goes through the vertex");
+            f = sides[&(v, from)];
+            if f == first {
+                break;
+            }
+        }
+        added.push(corner);
+    }
+
+    for (face, new) in part.faces.iter_mut().zip(&corners) {
+        for v in &mut face.vertices {
+            *v = new[v];
+        }
+    }
+    part.vertices = vertices;
+    for face in added {
+        push_face(part, face);
+    }
+    Ok(())
+}
+
+/// Returns the face of each directed edge if the part is closed, convex and has a
+/// corner at every edge.
+fn check_bevellable(part: &Part) -> Result<HashMap<(usize, usize), usize>, Error> {
+    let refuse = |problem: &str| {
+        Err(Error::new(format!(
+            "only closed convex parts can be bevelled, and part '{}' {problem}",
+            part.name
+        )))
+    };
+    let mut sides = HashMap::new();
+    let mut faces_at = vec![0; part.vertices.len()];
+    for (f, face) in part.faces.iter().enumerate() {
+        for edge in edges(face) {
+            faces_at[edge.0] += 1;
+            if sides.insert(edge, f).is_some() {
+                return refuse("has two faces on the same side of an edge");
+            }
+        }
+    }
+    if sides.is_empty() || sides.keys().any(|&(a, b)| !sides.contains_key(&(b, a))) {
+        return refuse("has a hole or an open edge");
+    }
+    if faces_at.iter().any(|&n| n == 1 || n == 2) {
+        return refuse("has a vertex that is not a corner");
+    }
+
+    let used: Vec<usize> = (0..faces_at.len()).filter(|&v| faces_at[v] > 0).collect();
+    let used = points(part, &used);
+    let size = (0..3)
+        .map(|a| {
+            let values = used.iter().map(|p| p[a]);
+            values.clone().fold(f32::MIN, f32::max) - values.fold(f32::MAX, f32::min)
+        })
+        .fold(0.0, f32::max);
+    let tolerance = size * 1e-5;
+    let planes: Vec<(Vector, Vector)> = part
+        .faces
+        .iter()
+        .map(|f| {
+            let own = points(part, &f.vertices);
+            (unit(normal(&own)), mean(&own))
+        })
+        .collect();
+    let height = |f: usize, p: Vector| dot(sub(p, planes[f].1), planes[f].0);
+    for (f, face) in part.faces.iter().enumerate() {
+        let own = points(part, &face.vertices);
+        if own.iter().any(|&p| height(f, p).abs() > tolerance) {
+            return refuse("has a face that is not flat");
+        }
+        if used.iter().any(|&p| height(f, p) > tolerance) {
+            return refuse("is not convex");
+        }
+    }
+    for (&(a, b), &f) in &sides {
+        let other = &part.faces[sides[&(b, a)]];
+        if other
+            .vertices
+            .iter()
+            .all(|&v| height(f, part.vertices[v]).abs() <= tolerance)
+        {
+            return refuse("has neighbouring faces in one plane, with no edge to cut");
+        }
+    }
+    Ok(sides)
 }
 
 /// Splits faces into groups connected by shared edges.

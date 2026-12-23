@@ -190,6 +190,12 @@ pub enum Command {
         name: String,
         new_name: String,
     },
+    /// Cuts every edge of a closed convex part with one flat strip, `amount` from the
+    /// edge on both sides. The original faces shrink and keep their ids.
+    BevelPart {
+        name: String,
+        amount: f32,
+    },
 }
 
 fn default_scale() -> [f32; 3] {
@@ -393,6 +399,7 @@ impl Command {
                 });
                 project.parts.push(copy);
             }
+            Self::BevelPart { name, amount } => mesh_ops::bevel(part(project, &name)?, amount)?,
         }
         Ok(())
     }

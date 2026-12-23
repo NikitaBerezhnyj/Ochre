@@ -71,8 +71,16 @@ fn assert_all_vertices_used(part: &Part) {
     assert_eq!(used.len(), part.vertices.len());
 }
 
-/// Every edge is walked once each way and the faces enclose the expected volume.
 fn assert_closed(part: &Part, volume: f32) {
+    let actual = closed_volume(part);
+    assert!(
+        (actual - volume).abs() < 1e-4,
+        "volume {actual}, not {volume}"
+    );
+}
+
+/// Checks that every edge is walked once each way, so the volume means something.
+fn closed_volume(part: &Part) -> f32 {
     assert_all_vertices_used(part);
     let mut edges = HashMap::new();
     let mut six_volumes = 0.0;
@@ -92,11 +100,7 @@ fn assert_closed(part: &Part, volume: f32) {
     for (&(a, b), &count) in &edges {
         assert_eq!((count, edges.get(&(b, a))), (1, Some(&1)), "edge {a}-{b}");
     }
-    let actual = six_volumes / 6.0;
-    assert!(
-        (actual - volume).abs() < 1e-4,
-        "volume {actual}, not {volume}"
-    );
+    six_volumes / 6.0
 }
 
 #[test]
@@ -438,4 +442,73 @@ fn a_mirrored_part_moves_to_the_bone_on_the_other_side() {
     }
     let value = json!({"type": "mirror_part", "new_name": "shape"});
     refused(&mut cube(), value, "already");
+}
+
+#[test]
+fn beveling_a_box_cuts_its_edges_and_corners() {
+    let mut editor = cube();
+    let part = apply(&mut editor, json!({"type": "bevel_part", "amount": 0.25}));
+    assert_eq!((part.vertices.len(), part.faces.len()), (24, 26));
+    assert_face(
+        &part,
+        2,
+        &[
+            [-0.75, 1., -0.75],
+            [-0.75, 1., 0.75],
+            [0.75, 1., 0.75],
+            [0.75, 1., -0.75],
+        ],
+    );
+    assert!(part.faces.iter().map(|f| f.id).eq(0..26));
+    // Core, six slabs, twelve edge prisms and eight corner tips.
+    assert_closed(&part, 22.0 / 3.0);
+}
+
+#[test]
+fn round_shapes_can_be_beveled_too() {
+    let round = json!({"radius": 1, "height": 2, "segments": 8});
+    let sphere = json!({"radius": 1, "segments": 8, "rings": 4});
+    for (kind, shape, counts) in [
+        ("add_cylinder", round.clone(), (48, 50)),
+        ("add_cone", round, (32, 34)),
+        ("add_sphere", sphere, (112, 114)),
+    ] {
+        let mut editor = editor_with(kind, shape);
+        let whole = closed_volume(&editor.project().parts[0]);
+        let part = apply(&mut editor, json!({"type": "bevel_part", "amount": 0.05}));
+        assert_eq!((part.vertices.len(), part.faces.len()), counts, "{kind}");
+        let cut = closed_volume(&part);
+        assert!(cut < whole && cut > whole * 0.8, "{kind}: {cut} of {whole}");
+    }
+}
+
+#[test]
+fn only_closed_convex_parts_can_be_beveled() {
+    let bevel = |amount: f32| json!({"type": "bevel_part", "amount": amount});
+    refused(&mut cube(), bevel(0.0), "more than 0");
+    refused(&mut cube(), bevel(1.0), "too much");
+
+    let mut plane = editor_with("add_plane", json!({"size": [1, 1]}));
+    refused(&mut plane, bevel(0.1), "open edge");
+
+    let mut dented = cube();
+    apply(
+        &mut dented,
+        json!({"type": "extrude_faces", "faces": [2], "distance": -0.5}),
+    );
+    refused(&mut dented, bevel(0.1), "not convex");
+
+    let mut bent = cube();
+    apply(
+        &mut bent,
+        json!({"type": "transform_vertices", "vertices": [7], "translation": [0.5, 0.5, 0.5]}),
+    );
+    refused(&mut bent, bevel(0.1), "not flat");
+
+    let mut ringed = cube();
+    apply(
+        &mut ringed,
+        json!({"type": "inset_faces", "faces": [2], "amount": 0.25}),
+    );
+    refused(&mut ringed, bevel(0.1), "one plane");
 }
