@@ -2,6 +2,8 @@
 extends SceneTree
 
 var failed := false
+# A script error ends only the function it is in, so each check reports reaching its end.
+var finished := 0
 
 
 func expect(ok: bool, what: String) -> void:
@@ -24,7 +26,7 @@ func _initialize() -> void:
 	# that stay at rest (the last argument).
 	await check(packed.instantiate(), expected, false)
 	await check(document.generate_scene(state, 30.0, false, false), expected, true)
-	if failed:
+	if failed or finished != 2:
 		quit(1)
 		return
 	print("ochre: all checks passed")
@@ -79,7 +81,6 @@ func check(scene: Node, expected: Dictionary, exact: bool) -> void:
 
 	# What follows needs the bones and clips to be there.
 	if failed:
-		scene.free()
 		return
 
 	for clip: String in expected.clips:
@@ -106,6 +107,7 @@ func check(scene: Node, expected: Dictionary, exact: bool) -> void:
 	if seen.size() > 1:
 		expect(seen[0] != seen[1], "the pose is the same at two times")
 	scene.free()
+	finished += 1
 
 
 func vector(v: Array) -> Vector3:

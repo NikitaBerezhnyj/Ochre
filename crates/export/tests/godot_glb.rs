@@ -8,8 +8,7 @@ use ochre_core::{Command as Change, Editor, Project};
 use serde_json::{Value, json};
 
 const GODOT: &str = r"C:\Program Files\Godot\Godot_v4.7.2-stable_win64_console.exe";
-/// Printed by the script after its last check. A script error leaves it out, whatever the
-/// exit code says.
+/// Printed by the script once every check has run to its end.
 const PASSED: &str = "ochre: all checks passed";
 
 fn project(commands: Value) -> Project {
@@ -112,6 +111,7 @@ fn check(name: &str, model: &Project, expected: Value) {
     assert!(!imported.contains("ERROR:"), "{imported}");
     // The limit ends a run whose script broke before it could quit.
     let said = godot(&dir, &["--quit-after", "600", "--script", "check.gd"]);
+    assert!(!said.contains("SCRIPT ERROR"), "{said}");
     assert!(said.contains(PASSED), "{said}");
 }
 
