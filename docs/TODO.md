@@ -19,7 +19,7 @@
   - Done when: each shape has the expected counts and bounds, closed shapes are closed and their normals point outward.
   - Check: `cargo test -p ochre-core --test shapes`
 
-- [ ] feat: add the mesh operations
+- [x] feat: add the mesh operations
   - Do: extrude, inset, transform faces or vertices, delete faces, mirror a part across X, bevel, with face selection by id or direction, exactly as docs/SPEC.md defines. Face ids of untouched faces do not change.
   - Done when: each operation produces the expected geometry, closed meshes stay closed, unsupported cases return errors and change nothing.
   - Check: `cargo test -p ochre-core --test mesh_ops`

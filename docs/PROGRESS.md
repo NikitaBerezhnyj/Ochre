@@ -6,3 +6,4 @@ Facts for later sessions that the code does not show.
 - Windows 11, cargo 1.100.1, Node 26, npm 12, Python 3.14, Git.
 - `fbxcel` 0.9 (feature `writer`) writes binary FBX at a low level.
 - Mesh commands work in the part's own axes and units, `+y` and friends included, so normals reported to an AI should be in the same axes. Face ids are stable, vertex indices are not: extrude, delete and bevel renumber them.
+- Bevel accepts convex parts with several faces in one plane (an extruded or inset box). Where such a seam runs into a real corner at a slant, the cut there is slightly tilted; this was accepted.
