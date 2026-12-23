@@ -63,7 +63,7 @@ pub(crate) fn draw(tile: &mut Tile, surfaces: &[Surface], part: &str) {
 
 /// Writes a number centred on a pixel, on a dark patch.
 fn number(tile: &mut Tile, value: u32, [x, y]: [u32; 2]) {
-    let scale = (tile.image.width / 256).max(1);
+    let scale = tile.image.width.div_ceil(256);
     let text = value.to_string();
     // A blank column or row on every side of the 3 by 5 digits.
     let width = (text.len() as u32 * 4 + 1) * scale;
