@@ -1,4 +1,4 @@
-use ochre_core::{Command, Editor, Project};
+use ochre_core::{BonePose, Command, Editor, Pose, Project};
 use serde_json::{Value, json};
 
 fn commands(values: Value) -> Vec<Command> {
@@ -238,4 +238,123 @@ fn a_part_is_bound_unbound_and_follows_its_bone() {
         json!([{"type": "set_part_bone", "name": "hand"}]),
     );
     assert_eq!(bone(&editor), None);
+}
+
+fn turned(bones: &[(&str, [f32; 3])]) -> Pose {
+    let pose = |rotation| BonePose {
+        rotation,
+        translation: [0.0; 3],
+    };
+    bones
+        .iter()
+        .map(|&(name, rotation)| (name.to_owned(), pose(rotation)))
+        .collect()
+}
+
+/// The middle of a part in a pose.
+fn middle(project: &Project, pose: &Pose, part: &str) -> [f32; 3] {
+    let surfaces = project.posed_surfaces(pose);
+    let points: Vec<_> = surfaces
+        .iter()
+        .filter(|s| s.part == part)
+        .flat_map(|s| &s.points)
+        .collect();
+    std::array::from_fn(|a| points.iter().map(|p| p[a]).sum::<f32>() / points.len() as f32)
+}
+
+/// The arm with a box on each bone and one bound to nothing.
+fn fleshed() -> Project {
+    let mut editor = arm();
+    let parts = [
+        bound_box("upper", Some("shoulder"), [0.0, 1.5, 0.0]),
+        bound_box("lower", Some("elbow"), [0.0, 0.75, 0.0]),
+        bound_box("hand", Some("wrist"), [0.0, 0.25, 0.0]),
+        bound_box("post", None, [0.0, 0.25, 0.0]),
+    ];
+    let mut all = vec![skin()];
+    all.extend(parts.into_iter().flatten());
+    apply(&mut editor, Value::Array(all));
+    editor.project().clone()
+}
+
+#[test]
+fn a_limb_turned_back_about_x_swings_forward() {
+    let project = fleshed();
+    let pose = turned(&[("shoulder", [-90.0, 0.0, 0.0])]);
+    close(middle(&project, &pose, "upper"), [0.0, 2.0, 0.5]);
+    close(middle(&project, &pose, "lower"), [0.0, 2.0, 1.25]);
+    close(middle(&project, &pose, "hand"), [0.0, 2.0, 1.75]);
+    close(middle(&project, &pose, "post"), [0.0, 0.25, 0.0]);
+    let heads = project.posed_heads(&pose);
+    close(heads[0], [0.0, 2.0, 0.0]);
+    close(heads[1], [0.0, 2.0, 1.0]);
+    close(heads[2], [0.0, 2.0, 1.5]);
+}
+
+#[test]
+fn a_bone_turns_about_its_own_joint_and_only_moves_what_hangs_below() {
+    let project = fleshed();
+    let pose = turned(&[("elbow", [0.0, 0.0, 90.0])]);
+    close(middle(&project, &pose, "upper"), [0.0, 1.5, 0.0]);
+    close(middle(&project, &pose, "lower"), [0.25, 1.0, 0.0]);
+    close(middle(&project, &pose, "hand"), [0.75, 1.0, 0.0]);
+}
+
+#[test]
+fn a_child_turns_about_the_axes_of_its_turned_parent() {
+    let project = fleshed();
+    // The elbow's X stays the parent's X, which the shoulder has turned onto Y.
+    let pose = turned(&[("shoulder", [0.0, 0.0, 90.0]), ("elbow", [-90.0, 0.0, 0.0])]);
+    close(middle(&project, &pose, "upper"), [0.5, 2.0, 0.0]);
+    close(middle(&project, &pose, "lower"), [1.0, 2.0, 0.25]);
+    close(middle(&project, &pose, "hand"), [1.0, 2.0, 0.75]);
+}
+
+#[test]
+fn a_rotation_goes_about_x_then_y_then_z() {
+    let project = fleshed();
+    // Down, forward about X, to the left about Y, which Z leaves lying flat.
+    let pose = turned(&[("shoulder", [-90.0, 90.0, 90.0])]);
+    close(middle(&project, &pose, "upper"), [0.0, 2.5, 0.0]);
+}
+
+#[test]
+fn a_bone_moves_along_the_axes_of_its_parent() {
+    let project = fleshed();
+    let mut pose = turned(&[("shoulder", [0.0, 0.0, 90.0])]);
+    pose.insert(
+        "elbow".into(),
+        BonePose {
+            rotation: [0.0; 3],
+            translation: [0.0, 0.0, 0.3],
+        },
+    );
+    pose.extend(turned(&[("wrist", [0.0; 3])]));
+    close(middle(&project, &pose, "hand"), [1.75, 2.0, 0.3]);
+    pose.get_mut("elbow").unwrap().translation = [0.2, 0.0, 0.0];
+    close(middle(&project, &pose, "hand"), [1.75, 2.2, 0.0]);
+}
+
+#[test]
+fn bones_may_be_listed_before_their_parents_but_never_in_a_loop() {
+    let mut project = fleshed();
+    project.skeleton.reverse();
+    let pose = turned(&[("shoulder", [-90.0, 0.0, 0.0])]);
+    close(middle(&project, &pose, "hand"), [0.0, 2.0, 1.75]);
+    close(project.posed_heads(&pose)[0], [0.0, 2.0, 1.5]);
+
+    project.skeleton[2].parent = Some("wrist".into());
+    let message = Editor::new(project).unwrap_err().to_string();
+    assert!(message.contains("loop"), "{message}");
+}
+
+#[test]
+fn at_rest_nothing_moves() {
+    let project = fleshed();
+    let unbound = {
+        let mut project = project.clone();
+        project.parts.iter_mut().for_each(|p| p.bone = None);
+        project
+    };
+    assert_eq!(project.surfaces(), unbound.surfaces());
 }

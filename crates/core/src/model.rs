@@ -1,10 +1,10 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::Error;
+use crate::{Error, Pose};
 
 const VERSION: u32 = 1;
 
@@ -94,7 +94,7 @@ pub struct Keyframe {
     pub time: f32,
     pub easing: Easing,
     /// Keyed by bone name; bones left out are not keyed.
-    pub pose: BTreeMap<String, BonePose>,
+    pub pose: Pose,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
