@@ -2,7 +2,8 @@
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { open, save } from "@tauri-apps/plugin-dialog";
-  import type { Command, Document } from "../lib/document";
+  import type { Command, Document, Part } from "../lib/document";
+  import Inspector from "../lib/Inspector.svelte";
   import { addShape, duplicatePart, shapes } from "../lib/parts";
   import { createViewport } from "../lib/viewport";
 
@@ -118,34 +119,75 @@
 
   const step = (command: "undo" | "redo") => run(async () => update(await invoke<Document>(command)));
 
-  /** Applies the commands as one undo step, then selects what they made. */
-  async function change(commands: Command[], select = selected) {
+  /** Applies the commands as one undo step. `then` runs before the new project is looked at. */
+  async function change(commands: Command[], then?: () => void) {
+    previewEnded();
     notice = null;
     try {
       const next = await invoke<Document>("apply", { commands });
-      selected = select;
+      then?.();
       update(next);
     } catch (error) {
+      viewport?.show(current.parts);
       notice = { text: String(error), failed: true };
     }
   }
 
+  let wanted: Command[] | null = null;
+  let asking = false;
+  let generation = 0;
+
+  /** Shows what the commands would do. Only the latest is worth asking for. */
+  async function preview(commands: Command[]) {
+    wanted = commands;
+    if (asking) return;
+    asking = true;
+    while (wanted) {
+      const next: Command[] = wanted;
+      const asked = generation;
+      wanted = null;
+      try {
+        const parts = await invoke<Part[]>("preview", { commands: next });
+        if (asked === generation) {
+          viewport?.show(parts);
+          notice = null;
+        }
+      } catch (error) {
+        if (asked === generation) notice = { text: String(error), failed: true };
+      }
+    }
+    asking = false;
+  }
+
+  /** A preview that answers after this is out of date. */
+  function previewEnded() {
+    generation++;
+    wanted = null;
+  }
+
+  function renamed(from: string, to: string) {
+    if (selected === from) selected = to;
+  }
+
   function add(shape: (typeof shapes)[number]) {
     const made = addShape(current, shape, part);
-    change(made.commands, made.name);
+    change(made.commands, () => (selected = made.name));
   }
 
   function duplicate() {
     if (!part) return;
     const made = duplicatePart(current, part);
-    change(made.commands, made.name);
+    change(made.commands, () => (selected = made.name));
   }
 
   function remove() {
-    if (part) change([{ type: "delete_part", name: part.name }], null);
+    if (part) change([{ type: "delete_part", name: part.name }]);
   }
 
   function hotkey(event: KeyboardEvent) {
+    // A text field keeps its own Delete, Esc and undo.
+    const typing = event.target instanceof HTMLInputElement && event.target.type !== "color";
+    if (typing && !["KeyS", "KeyO", "KeyN"].includes(event.code)) return;
     if (event.code === "Escape") return choose(null);
     if (event.code === "Delete") return remove();
     if (!event.ctrlKey || event.altKey) return;
@@ -227,28 +269,7 @@
 
   <aside class="card" aria-label="Selection">
     {#if part}
-      <h2>Part</h2>
-      <div class="actions">
-        <button title="Make a copy beside this part (Ctrl+D)" onclick={duplicate}>Duplicate</button>
-        <button title="Remove this part (Delete)" onclick={remove}>Delete</button>
-      </div>
-      <dl>
-        <dt title="What the part is called">Name</dt>
-        <dd>{part.name}</dd>
-        <dt title="Where the middle of the part is, in metres. Y is up.">Position</dt>
-        <dd class="numbers">
-          {#each ["X", "Y", "Z"] as axis, i}
-            <span><small>{axis}</small> {+part.position[i].toFixed(3)} m</span>
-          {/each}
-        </dd>
-        <dt title="The material that paints the part">Colour</dt>
-        <dd>
-          <span class="swatch" style:background={css(part.color)}></span>
-          {part.material}
-        </dd>
-        <dt title="The bone that moves the part">Bone</dt>
-        <dd>{part.bone ?? "Not attached"}</dd>
-      </dl>
+      <Inspector document={current} {part} {change} {preview} {renamed} {duplicate} {remove} />
     {:else}
       <p>Select a part to see its name, position, colour and bone.</p>
     {/if}
@@ -329,7 +350,7 @@
     font-weight: 400;
   }
 
-  button {
+  :global(button) {
     min-width: 34px;
     min-height: 34px;
     padding: 0 14px;
@@ -340,20 +361,20 @@
     font: inherit;
   }
 
-  button:hover:enabled {
+  :global(button:hover:enabled) {
     background: var(--high);
   }
 
-  button:active:enabled {
+  :global(button:active:enabled) {
     background: #383126;
   }
 
-  button:disabled {
+  :global(button:disabled) {
     background: transparent;
     color: #6f695f;
   }
 
-  button:focus-visible {
+  :global(button:focus-visible) {
     outline: 2px solid var(--text);
     outline-offset: -2px;
   }
@@ -377,8 +398,7 @@
     line-height: 1.5;
   }
 
-  .shapes,
-  .actions {
+  .shapes {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 4px;
@@ -446,32 +466,6 @@
     font-size: 15px;
     text-align: center;
     pointer-events: none;
-  }
-
-  dl {
-    margin: 0 8px;
-  }
-
-  dt {
-    color: var(--muted);
-  }
-
-  dd {
-    margin: 4px 0 16px;
-    overflow-wrap: anywhere;
-    user-select: text;
-  }
-
-  .numbers {
-    display: grid;
-    gap: 2px;
-  }
-
-  small {
-    display: inline-block;
-    width: 16px;
-    color: var(--muted);
-    font-size: inherit;
   }
 
   footer {
