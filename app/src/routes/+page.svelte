@@ -2,7 +2,8 @@
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { open, save } from "@tauri-apps/plugin-dialog";
-  import type { Document } from "../lib/document";
+  import type { Command, Document } from "../lib/document";
+  import { addShape, duplicatePart, shapes } from "../lib/parts";
   import { createViewport } from "../lib/viewport";
 
   let current = $state.raw<Document>({
@@ -11,6 +12,8 @@
     canUndo: false,
     canRedo: false,
     parts: [],
+    materials: [],
+    bones: [],
   });
   let selected = $state<string | null>(null);
   let notice = $state<{ text: string; failed: boolean } | null>(null);
@@ -23,7 +26,7 @@
   const title = $derived(current.path ? fileName(current.path) : "Untitled");
   const hint = $derived(
     !current.parts.length
-      ? "Open a project with Ctrl+O."
+      ? "Add a shape on the left, or open a project with Ctrl+O."
       : part
         ? `“${part.name}” is selected. Press Esc or click empty space to let it go.`
         : "Click a part to select it. Drag to turn the view, right-drag to move it, scroll to zoom.",
@@ -115,11 +118,40 @@
 
   const step = (command: "undo" | "redo") => run(async () => update(await invoke<Document>(command)));
 
+  /** Applies the commands as one undo step, then selects what they made. */
+  async function change(commands: Command[], select = selected) {
+    notice = null;
+    try {
+      const next = await invoke<Document>("apply", { commands });
+      selected = select;
+      update(next);
+    } catch (error) {
+      notice = { text: String(error), failed: true };
+    }
+  }
+
+  function add(shape: (typeof shapes)[number]) {
+    const made = addShape(current, shape, part);
+    change(made.commands, made.name);
+  }
+
+  function duplicate() {
+    if (!part) return;
+    const made = duplicatePart(current, part);
+    change(made.commands, made.name);
+  }
+
+  function remove() {
+    if (part) change([{ type: "delete_part", name: part.name }], null);
+  }
+
   function hotkey(event: KeyboardEvent) {
     if (event.code === "Escape") return choose(null);
+    if (event.code === "Delete") return remove();
     if (!event.ctrlKey || event.altKey) return;
     // `code` names the physical key, so these work in any keyboard language.
     const action = {
+      KeyD: duplicate,
       KeyN: newProject,
       KeyO: openProject,
       KeyS: () => saveProject(event.shiftKey),
@@ -159,6 +191,12 @@
   </header>
 
   <nav class="card" aria-label="Parts">
+    <h2>Add</h2>
+    <div class="shapes">
+      {#each shapes as shape (shape.command)}
+        <button title={shape.tip} onclick={() => add(shape)}>{shape.label}</button>
+      {/each}
+    </div>
     <h2>Parts</h2>
     {#if current.parts.length}
       <ul>
@@ -190,6 +228,10 @@
   <aside class="card" aria-label="Selection">
     {#if part}
       <h2>Part</h2>
+      <div class="actions">
+        <button title="Make a copy beside this part (Ctrl+D)" onclick={duplicate}>Duplicate</button>
+        <button title="Remove this part (Delete)" onclick={remove}>Delete</button>
+      </div>
       <dl>
         <dt title="What the part is called">Name</dt>
         <dd>{part.name}</dd>
@@ -333,6 +375,14 @@
     margin: 0 8px;
     color: var(--muted);
     line-height: 1.5;
+  }
+
+  .shapes,
+  .actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    margin: 0 8px 16px;
   }
 
   ul {
