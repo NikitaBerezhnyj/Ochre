@@ -2,7 +2,7 @@
 
 A very simple 3D editor for low-poly game models and their animations, meant for people who know nothing about 3D and for AI clients working through MCP and a CLI.
 
-Early development: models can be built, rendered, given keyframed clips, checked as contact sheets and exported to GLB through the command line and MCP; the window is not there yet. The plan is in [docs/TODO.md](docs/TODO.md).
+Early development: models can be built, rendered, given keyframed clips, checked as contact sheets and exported to GLB through the command line and MCP, and parts can be edited by hand in the window; animating there is not possible yet. The plan is in [docs/TODO.md](docs/TODO.md).
 
 ## Use it from an AI
 
