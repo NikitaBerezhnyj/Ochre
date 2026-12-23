@@ -14,7 +14,7 @@ pub use model::{Bone, BonePose, Clip, Easing, Face, Keyframe, Material, Part, Pr
 pub struct Error(String);
 
 impl Error {
-    fn new(message: impl Into<String>) -> Self {
+    pub fn new(message: impl Into<String>) -> Self {
         Self(message.into())
     }
 }
