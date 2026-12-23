@@ -31,7 +31,7 @@
   - Done when: tests confirm that a known model covers the expected pixels in each view and that nearer faces hide farther ones. Look at a sample PNG yourself.
   - Check: `cargo test -p ochre-render --test render`
 
-- [ ] feat: add the ochre CLI
+- [x] feat: add the ochre CLI
   - Do: `ochre new`, `inspect` (JSON summary with parts, bounds, face ids with normals and centres, on request per part), `apply <file> <json>` (one command or an array as a batch, `-` reads stdin), `render <file> <out.png>`. Errors say what to do instead. Test the built binary through `env!("CARGO_BIN_EXE_ochre")`.
   - Done when: a model can be created, changed, inspected and rendered from the command line.
   - Check: `cargo test -p ochre-cli --test cli`

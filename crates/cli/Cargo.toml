@@ -8,3 +8,10 @@ publish = false
 [[bin]]
 name = "ochre"
 path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.6", features = ["derive"] }
+ochre-core = { path = "../core" }
+ochre-render = { path = "../render" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
