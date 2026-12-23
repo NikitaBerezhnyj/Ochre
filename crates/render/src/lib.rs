@@ -37,6 +37,17 @@ impl View {
         Self::ThreeQuarter,
     ];
 
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Front => "front",
+            Self::Back => "back",
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Top => "top",
+            Self::ThreeQuarter => "three-quarter",
+        }
+    }
+
     fn camera(self) -> Camera {
         let (right, up, toward) = match self {
             Self::Front => ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
@@ -51,6 +62,18 @@ impl View {
             }
         };
         Camera { right, up, toward }
+    }
+}
+
+impl std::str::FromStr for View {
+    type Err = Error;
+
+    fn from_str(name: &str) -> Result<Self, Error> {
+        let found = Self::ALL.into_iter().find(|v| v.name() == name);
+        found.ok_or_else(|| {
+            let names = Self::ALL.map(Self::name).join(", ");
+            Error::new(format!("there is no view '{name}'; use one of: {names}"))
+        })
     }
 }
 
@@ -116,10 +139,8 @@ pub fn render(
             SIZES.end()
         )));
     }
-    if let Some(name) = labels
-        && project.parts.iter().all(|p| p.name != name)
-    {
-        return Err(Error::new(format!("there is no part named '{name}'")));
+    if let Some(name) = labels {
+        project.part(name)?;
     }
 
     let surfaces = project.surfaces();
