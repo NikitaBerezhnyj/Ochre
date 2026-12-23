@@ -60,7 +60,7 @@
 
 ## feat: GLB export
 
-- [ ] feat: export GLB with skeleton and clips
+- [x] feat: export GLB with skeleton and clips
   - Do: `ochre-export` writes GLB: one skinned mesh with a primitive per material, joints named as the bones, clips sampled at 30 fps. A project without a skeleton exports as static meshes. CLI `export`, MCP export tool. The Godot test exports a sample character, runs Godot headless with a script that loads it, asserts bone names, clip names, triangle count and that a bone pose differs between two times, and quits non-zero on any failure. Read the Godot path as docs/SPEC.md says and fail if it is missing. Do not trust the import exit code alone.
   - Done when: Godot loads the file and every assertion passes.
   - Check: `cargo test -p ochre-export --test godot_glb`
