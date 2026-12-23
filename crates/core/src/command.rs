@@ -135,6 +135,9 @@ pub enum Command {
     },
     /// Paints a part with another material.
     SetPartMaterial { name: String, material: String },
+    /// Binds a part rigidly to a bone so that it moves with it; leave out `bone` to
+    /// unbind. The part stays where it is.
+    SetPartBone { name: String, bone: Option<String> },
     /// Moves, turns and resizes faces around their middle, in the part's own axes.
     /// Neighbouring faces stretch to follow.
     TransformFaces {
@@ -358,6 +361,12 @@ impl Command {
                 transform.scale = scale.unwrap_or(transform.scale);
             }
             Self::SetPartMaterial { name, material } => part(project, &name)?.material = material,
+            Self::SetPartBone { name, bone: target } => {
+                if let Some(target) = &target {
+                    bone(project, target)?;
+                }
+                part(project, &name)?.bone = target;
+            }
             Self::TransformFaces {
                 name,
                 faces,

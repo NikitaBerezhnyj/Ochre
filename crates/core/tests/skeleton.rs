@@ -201,3 +201,41 @@ fn a_skeleton_needs_a_height_and_an_empty_project() {
     let flat = json!({"type": "add_skeleton", "preset": "humanoid", "height": 0.0});
     assert!(refused(&mut Editor::default(), flat).contains("height"));
 }
+
+/// Adds a small box bound to a bone, centred on `position`.
+fn bound_box(name: &str, bone: Option<&str>, position: [f32; 3]) -> [Value; 2] {
+    [
+        json!({"type": "add_box", "name": name, "material": "skin",
+               "size": [0.2, 0.2, 0.2], "position": position}),
+        json!({"type": "set_part_bone", "name": name, "bone": bone}),
+    ]
+}
+
+fn skin() -> Value {
+    json!({"type": "add_material", "name": "skin", "color": [1, 1, 1]})
+}
+
+#[test]
+fn a_part_is_bound_unbound_and_follows_its_bone() {
+    let mut editor = arm();
+    let [add, bind] = bound_box("hand", Some("wrist"), [0.0, 0.4, 0.0]);
+    apply(&mut editor, json!([skin(), add, bind]));
+    let bone = |editor: &Editor| editor.project().parts[0].bone.clone();
+    assert_eq!(bone(&editor).as_deref(), Some("wrist"));
+
+    let missing = json!({"type": "set_part_bone", "name": "hand", "bone": "tail"});
+    assert!(refused(&mut editor, missing).contains("shoulder, elbow, wrist"));
+
+    apply(
+        &mut editor,
+        json!([{"type": "rename_bone", "name": "wrist", "new_name": "paw"}]),
+    );
+    assert_eq!(bone(&editor).as_deref(), Some("paw"));
+    apply(&mut editor, json!([{"type": "delete_bone", "name": "paw"}]));
+    assert_eq!(bone(&editor).as_deref(), Some("elbow"));
+    apply(
+        &mut editor,
+        json!([{"type": "set_part_bone", "name": "hand"}]),
+    );
+    assert_eq!(bone(&editor), None);
+}
