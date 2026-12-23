@@ -1,1 +1,184 @@
-fn main() {}
+mod inspect;
+mod mcp;
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+use ochre_core::{Command, Editor, Error, Project};
+use ochre_render::{Image, View};
+use serde_json::Value;
+
+/// A very simple editor for low-poly models.
+#[derive(Parser)]
+#[command(version)]
+struct Cli {
+    #[command(subcommand)]
+    action: Action,
+}
+
+#[derive(Subcommand)]
+enum Action {
+    /// Create an empty project.
+    New { file: PathBuf },
+    /// Print a JSON summary of a project.
+    Inspect {
+        file: PathBuf,
+        /// Also list the vertices and faces of this part, in the part's own axes.
+        #[arg(long)]
+        part: Option<String>,
+    },
+    /// Change a project by one command, or by an array of commands as one step.
+    Apply {
+        file: PathBuf,
+        /// Such as {"type":"delete_part","name":"Head"}; `-` reads it from stdin.
+        json: String,
+    },
+    /// Draw a project into a PNG.
+    Render {
+        file: PathBuf,
+        out: PathBuf,
+        /// front, back, left, right, top or three-quarter, separated by commas.
+        #[arg(long, value_delimiter = ',')]
+        views: Vec<View>,
+        /// Side of one view in pixels, 384 if left out.
+        #[arg(long)]
+        size: Option<u32>,
+        /// Mark the faces of this part with their ids.
+        #[arg(long, value_name = "PART")]
+        labels: Option<String>,
+    },
+    /// Serve the same actions to an AI as MCP tools over stdin and stdout.
+    Mcp,
+}
+
+fn main() -> ExitCode {
+    match run(Cli::parse().action) {
+        // Nothing may be added to the protocol on stdout.
+        Ok(output) if output.is_empty() => ExitCode::SUCCESS,
+        Ok(output) => {
+            println!("{output}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Returns what to print.
+fn run(action: Action) -> Result<String, Error> {
+    match action {
+        Action::New { file } => {
+            if file.exists() {
+                return Err(Error::new(format!(
+                    "{} already exists; choose another name or change it with `ochre apply`",
+                    file.display()
+                )));
+            }
+            Project::default().save(&file)?;
+            Ok(format!("created {}", file.display()))
+        }
+        Action::Inspect { file, part } => {
+            inspect::inspect(&load(&file)?, part.as_deref()).map(|summary| summary.to_json())
+        }
+        Action::Apply { file, json } => {
+            let mut editor = Editor::new(load(&file)?)?;
+            let count = apply(&mut editor, parse(&read(json)?)?)?;
+            editor.project().save(&file)?;
+            Ok(format!("applied {count} command(s) to {}", file.display()))
+        }
+        Action::Render {
+            file,
+            out,
+            views,
+            size,
+            labels,
+        } => {
+            let image = draw(&load(&file)?, views, size, labels.as_deref())?;
+            std::fs::write(&out, image.to_png())
+                .map_err(|e| Error::new(format!("cannot write {}: {e}", out.display())))?;
+            Ok(format!(
+                "wrote {} ({}x{})",
+                out.display(),
+                image.width,
+                image.height
+            ))
+        }
+        Action::Mcp => mcp::serve().map(|()| String::new()),
+    }
+}
+
+fn load(file: &Path) -> Result<Project, Error> {
+    if !file.exists() {
+        return Err(Error::new(format!(
+            "there is no file {0}; create it with `ochre new {0}`",
+            file.display()
+        )));
+    }
+    Project::load(file)
+}
+
+fn read(json: String) -> Result<String, Error> {
+    if json != "-" {
+        return Ok(json);
+    }
+    let mut input = String::new();
+    std::io::stdin()
+        .read_to_string(&mut input)
+        .map_err(|e| Error::new(format!("cannot read stdin: {e}")))?;
+    // Windows PowerShell starts piped text with a byte order mark.
+    Ok(input.trim_start_matches('\u{feff}').to_owned())
+}
+
+/// No views means all of them.
+fn draw(
+    project: &Project,
+    views: Vec<View>,
+    size: Option<u32>,
+    labels: Option<&str>,
+) -> Result<Image, Error> {
+    let views = if views.is_empty() {
+        View::ALL.to_vec()
+    } else {
+        views
+    };
+    ochre_render::render(project, &views, size.unwrap_or(384), labels)
+}
+
+fn parse(json: &str) -> Result<Value, Error> {
+    serde_json::from_str(json).map_err(|e| {
+        Error::new(format!(
+            "not valid JSON: {e}; if the shell removed the quotes, pass `-` and pipe the JSON to stdin"
+        ))
+    })
+}
+
+/// Takes one command or an array of them and returns how many were applied.
+fn apply(editor: &mut Editor, value: Value) -> Result<usize, Error> {
+    match value {
+        Value::Array(values) => {
+            let total = values.len();
+            let commands = values
+                .into_iter()
+                .enumerate()
+                .map(|(index, value)| {
+                    command(value)
+                        .map_err(|e| Error::new(format!("command {} of {total}: {e}", index + 1)))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            editor.apply_batch(&commands)?;
+            Ok(total)
+        }
+        value => {
+            editor.apply(&command(value)?)?;
+            Ok(1)
+        }
+    }
+}
+
+fn command(value: Value) -> Result<Command, Error> {
+    serde_json::from_value(value).map_err(|e| Error::new(format!("not a command: {e}")))
+}

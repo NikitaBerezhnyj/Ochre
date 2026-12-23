@@ -26,17 +26,17 @@
 
 ## feat: AI access
 
-- [ ] feat: render a project to images
+- [x] feat: render a project to images
   - Do: `ochre-render`: CPU rasteriser with depth buffer, flat shading by material colour, floor grid, the views in docs/SPEC.md framed automatically, several views tiled into one PNG, optional face id labels (a tiny built-in digit font is enough).
   - Done when: tests confirm that a known model covers the expected pixels in each view and that nearer faces hide farther ones. Look at a sample PNG yourself.
   - Check: `cargo test -p ochre-render --test render`
 
-- [ ] feat: add the ochre CLI
+- [x] feat: add the ochre CLI
   - Do: `ochre new`, `inspect` (JSON summary with parts, bounds, face ids with normals and centres, on request per part), `apply <file> <json>` (one command or an array as a batch, `-` reads stdin), `render <file> <out.png>`. Errors say what to do instead. Test the built binary through `env!("CARGO_BIN_EXE_ochre")`.
   - Done when: a model can be created, changed, inspected and rendered from the command line.
   - Check: `cargo test -p ochre-cli --test cli`
 
-- [ ] feat: add the MCP server
+- [x] feat: add the MCP server
   - Do: `ochre mcp` over stdio with `rmcp`: the tools in docs/SPEC.md except clip rendering and export, which later tasks add. The apply tool's schema documents every command (derive it, so new commands appear by themselves). Renders return image content. State the axis conventions in the server instructions. Add to `README.md` how to register it with `claude mcp add`.
   - Done when: a test drives the server over stdio: create, apply, inspect, render.
   - Check: `cargo test -p ochre-cli --test mcp`

@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{Error, Face, Part};
@@ -12,7 +13,7 @@ type Vector = [f32; 3];
 const TIE: f32 = 1e-4;
 
 /// Face ids, or a direction that picks every face looking that way.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(
     untagged,
     expecting = "faces must be a list of face ids or one of \"+x\", \"-x\", \"+y\", \"-y\", \"+z\", \"-z\""
@@ -22,7 +23,7 @@ pub enum Faces {
     Direction(Direction),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub enum Direction {
     #[serde(rename = "+x")]
     PlusX,
@@ -46,7 +47,10 @@ fn select(part: &Part, faces: &Faces) -> Result<Vec<usize>, Error> {
                 .iter()
                 .find(|&&id| part.faces.iter().all(|f| f.id != id))
             {
-                return Err(Error::new(format!("part '{}' has no face {id}", part.name)));
+                return Err(Error::new(format!(
+                    "part '{}' has no face {id}; inspect the part to see its face ids",
+                    part.name
+                )));
             }
             let ids: HashSet<_> = ids.iter().collect();
             (0..part.faces.len())
@@ -122,13 +126,8 @@ pub(crate) fn transform_vertices(
     let middle = mean(&points(part, &vertices));
     let had_area: Vec<bool> = part.faces.iter().map(|f| has_area(part, f)).collect();
     for &v in &vertices {
-        let mut p: Vector = std::array::from_fn(|a| (part.vertices[v][a] - middle[a]) * scale[a]);
-        // Each turn is in the plane of the two axes following its own.
-        for (axis, degrees) in rotation.into_iter().enumerate() {
-            let (sin, cos) = degrees.to_radians().sin_cos();
-            let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
-            (p[a], p[b]) = (p[a] * cos - p[b] * sin, p[a] * sin + p[b] * cos);
-        }
+        let p: Vector = std::array::from_fn(|a| (part.vertices[v][a] - middle[a]) * scale[a]);
+        let p = rotate(p, rotation);
         part.vertices[v] = std::array::from_fn(|a| p[a] + middle[a] + translation[a]);
     }
     if part
@@ -472,8 +471,19 @@ fn has_area(part: &Part, face: &Face) -> bool {
     length(normal(&points)) > longest * longest * 1e-6
 }
 
+/// Turns about X, then Y, then Z, in degrees.
+pub(crate) fn rotate(mut p: Vector, degrees: Vector) -> Vector {
+    // Each turn is in the plane of the two axes following its own.
+    for (axis, degrees) in degrees.into_iter().enumerate() {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
+        (p[a], p[b]) = (p[a] * cos - p[b] * sin, p[a] * sin + p[b] * cos);
+    }
+    p
+}
+
 /// Newell's method: points out of the counter-clockwise side, twice the area long.
-fn normal(points: &[Vector]) -> Vector {
+pub(crate) fn normal(points: &[Vector]) -> Vector {
     let mut n = [0.0; 3];
     for (i, a) in points.iter().enumerate() {
         let b = points[(i + 1) % points.len()];
@@ -513,7 +523,7 @@ fn length(a: Vector) -> f32 {
 }
 
 /// Zero stays zero.
-fn unit(a: Vector) -> Vector {
+pub(crate) fn unit(a: Vector) -> Vector {
     let length = length(a);
     if length > 0.0 {
         a.map(|c| c / length)

@@ -1,11 +1,13 @@
 mod command;
 mod editor;
+mod eval;
 mod mesh_ops;
 mod model;
 mod shapes;
 
 pub use command::Command;
 pub use editor::Editor;
+pub use eval::Surface;
 pub use mesh_ops::{Direction, Faces};
 pub use model::{Bone, BonePose, Clip, Easing, Face, Keyframe, Material, Part, Project, Transform};
 
@@ -14,7 +16,7 @@ pub use model::{Bone, BonePose, Clip, Easing, Face, Keyframe, Material, Part, Pr
 pub struct Error(String);
 
 impl Error {
-    fn new(message: impl Into<String>) -> Self {
+    pub fn new(message: impl Into<String>) -> Self {
         Self(message.into())
     }
 }

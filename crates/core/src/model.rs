@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::Error;
@@ -48,7 +49,7 @@ pub struct Face {
     pub vertices: Vec<usize>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Transform {
     pub position: [f32; 3],
@@ -145,6 +146,11 @@ impl Project {
             .map_err(|e| Error::new(format!("cannot write {}: {e}", path.display())))
     }
 
+    pub fn part(&self, name: &str) -> Result<&Part, Error> {
+        let found = self.parts.iter().find(|p| p.name == name);
+        found.ok_or_else(|| unknown("part", name, self.parts.iter().map(|p| &p.name)))
+    }
+
     pub(crate) fn validate(&self) -> Result<(), Error> {
         if self.version != VERSION {
             return Err(Error::new(format!(
@@ -170,7 +176,10 @@ impl Project {
         for part in &self.parts {
             let what = format!("part '{}'", part.name);
             if !materials.contains(part.material.as_str()) {
-                return Err(missing(&what, "material", &part.material));
+                let problem = missing(&what, "material", &part.material);
+                let names = self.materials.iter().map(|m| &m.name);
+                let instead = instead("material", names);
+                return Err(Error::new(format!("{problem}; {instead}")));
             }
             if let Some(bone) = &part.bone
                 && !bones.contains(bone.as_str())
@@ -271,6 +280,29 @@ fn finite<'a>(what: &str, values: impl IntoIterator<Item = &'a f32>) -> Result<(
         Ok(())
     } else {
         Err(Error::new(format!("{what}: numbers must be finite")))
+    }
+}
+
+pub(crate) fn unknown<'a>(
+    kind: &str,
+    name: &str,
+    names: impl Iterator<Item = &'a String>,
+) -> Error {
+    let instead = instead(kind, names);
+    Error::new(format!("there is no {kind} named '{name}'; {instead}"))
+}
+
+/// Says which names there are, or how to make the first one.
+fn instead<'a>(kind: &str, names: impl Iterator<Item = &'a String>) -> String {
+    let names: Vec<&str> = names.map(String::as_str).collect();
+    if names.is_empty() {
+        let how = match kind {
+            "part" => "a shape command such as add_box".to_owned(),
+            _ => format!("add_{kind}"),
+        };
+        format!("the project has no {kind}s yet, add one first with {how}")
+    } else {
+        format!("use one of: {}", names.join(", "))
     }
 }
 
