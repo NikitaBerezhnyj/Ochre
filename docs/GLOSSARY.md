@@ -1,0 +1,46 @@
+# Ochre
+
+The words used for a model and its animation, in the code, the MCP tools and the interface.
+
+## Language
+
+**Project**:
+Everything about one model: parts, materials, skeleton and clips.
+_Avoid_: scene, file
+
+**Part**:
+A named piece of the model with its own shape and material.
+_Avoid_: object, mesh, node
+
+**Face**:
+A flat polygon of a part.
+_Avoid_: polygon, triangle
+
+**Material**:
+A named colour and surface finish shared by parts.
+_Avoid_: shader, texture
+
+**Skeleton**:
+The tree of bones of a project.
+_Avoid_: rig, armature
+
+**Bone**:
+A named joint that parts are attached to and that turns them.
+_Avoid_: joint
+
+**Pose**:
+The rotation and offset of bones at one moment.
+
+**Clip**:
+A named movement made of keyframes, such as walk or attack.
+_Avoid_: animation, action
+
+**Keyframe**:
+A pose at a given time in a clip.
+
+**Command**:
+One change to a project.
+_Avoid_: operation, tool call
+
+**Contact sheet**:
+One image showing several frames of a clip side by side.

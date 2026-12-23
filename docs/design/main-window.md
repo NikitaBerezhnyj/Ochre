@@ -1,0 +1,18 @@
+# Main window
+
+A calm workbench: the model is the largest thing on screen. Modern and rounded, without glow effects or grey-on-grey.
+
+## Tokens
+- Ground `#070605`; surfaces `#100e0b`, `#1a1712`, `#2a251d`; text `#f3f0ea`, muted `#aca59a`.
+- Accent ochre `#d0902f`, only for selection, active state and the playhead.
+- Errors and warnings `#e5604d`.
+- Segoe UI Variable 13 px, tabular figures. Cards with 14 px radius and 8 px gaps; buttons and fields 10 to 14 px radius. Targets at least 34 px.
+
+## Layout (1440x900)
+- Top bar: Open, Save, Export, Undo, Redo, and a Model / Animate switch.
+- Left: shapes to add, then the parts list (in Animate, the bone list).
+- Centre: the viewport with orbit, pan, zoom, floor grid and Move / Turn / Size tools.
+- Right: properties of the selection (name, position, colour, bone).
+- Bottom, Animate only: clip picker, play, loop, timeline with keyframes.
+- Status line with a one-sentence hint about what can be done now.
+- Empty project: the centre says "Add a shape, or ask your AI to make one".
