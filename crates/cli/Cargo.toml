@@ -1,0 +1,10 @@
+[package]
+name = "ochre-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "ochre"
+path = "src/main.rs"
