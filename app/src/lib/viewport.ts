@@ -101,27 +101,36 @@ export function createViewport(container: HTMLElement, events: Events) {
 
   const round = (value: number) => +value.toFixed(3);
 
-  function moved(): Command {
+  /** What the gizmo has done to the part, or null if it is back where it was. */
+  function moved(): Command[] | null {
     const command: Command = { type: "set_part_transform", name: selected!.name };
-    if (tool === "move") command.position = proxy.position.toArray().map(round);
+    let now: number[] = [];
+    let before: number[] = [];
+    if (tool === "move") {
+      before = selected!.position;
+      command.position = now = proxy.position.toArray().map(round);
+    }
     if (tool === "turn") {
       const { x, y, z } = proxy.rotation;
-      command.rotation = [x, y, z].map((angle) => round(THREE.MathUtils.radToDeg(angle)));
+      before = selected!.rotation;
+      command.rotation = now = [x, y, z].map((angle) => round(THREE.MathUtils.radToDeg(angle)));
     }
     if (tool === "size") {
       // Dragging through the middle must not turn the part inside out.
-      command.scale = proxy.scale.toArray().map((factor, i) => {
+      before = selected!.scale;
+      command.scale = now = proxy.scale.toArray().map((factor, i) => {
         const sign = Math.sign(selected!.scale[i]) || 1;
         return sign * Math.max(round(factor * sign), 0.05);
       });
     }
-    return command;
+    return now.some((value, i) => Math.abs(value - before[i]) > 0.001) ? [command] : null;
   }
 
   gizmo.addEventListener("dragging-changed", (event) => (controls.enabled = !event.value));
   gizmo.addEventListener("objectChange", () => {
-    turning = [moved()];
-    events.preview(turning);
+    turning = moved();
+    // Back at the start there is nothing to apply, but the last preview must still go.
+    events.preview(turning ?? []);
   });
   gizmo.addEventListener("mouseUp", () => {
     events.commit(turning);
