@@ -1,6 +1,7 @@
 //! Draws a project into images on the CPU, so that no window or GPU is needed.
 
 mod labels;
+mod overlay;
 mod raster;
 
 use ochre_core::{Error, Project, Surface};
@@ -122,12 +123,14 @@ impl Image {
 /// Draws the views as square tiles of `size` pixels, in the given order, row by
 /// row in a nearly square sheet separated by one-pixel lines. Each view is
 /// framed to fit the model. With `labels`, the visible faces of that part are
-/// outlined and marked with their ids.
+/// outlined and marked with their ids. With `bones`, the skeleton at rest is drawn
+/// over everything: a mark on each joint and a line to it from its parent's.
 pub fn render(
     project: &Project,
     views: &[View],
     size: u32,
     labels: Option<&str>,
+    bones: bool,
 ) -> Result<Image, Error> {
     if views.is_empty() {
         return Err(Error::new("choose at least one view to render"));
@@ -144,13 +147,21 @@ pub fn render(
     }
 
     let surfaces = project.surfaces();
-    let bounds = Bounds::of(&surfaces);
+    let skeleton = if bones { &project.skeleton[..] } else { &[] };
+    let points: Vec<_> = surfaces
+        .iter()
+        .flat_map(|s| s.points.iter().copied())
+        .chain(skeleton.iter().map(|b| b.head))
+        .collect();
+    let bounds = Bounds::of(&points);
     let columns = (views.len() as f32).sqrt().ceil() as u32;
     let rows = (views.len() as u32).div_ceil(columns);
     let step = size + 1;
     let mut sheet = Image::filled(columns * step - 1, rows * step - 1, SEPARATOR);
     for (i, view) in views.iter().enumerate() {
-        let tile = draw(&surfaces, &bounds, view.camera(), size, labels);
+        let mut tile = draw(&surfaces, &points, &bounds, view.camera(), size, labels);
+        overlay::draw(&mut tile, skeleton);
+        let tile = tile.image;
         let (left, top) = (i as u32 % columns * step, i as u32 / columns * step);
         for y in 0..size {
             for x in 0..size {
@@ -171,19 +182,19 @@ pub fn render(
 
 fn draw(
     surfaces: &[Surface],
+    points: &[[f32; 3]],
     bounds: &Bounds,
     camera: Camera,
     size: u32,
     labels: Option<&str>,
-) -> Image {
-    let points = surfaces.iter().flat_map(|s| s.points.iter().copied());
+) -> Tile {
     let corners = bounds.corners();
-    let framed: Vec<_> = if surfaces.is_empty() {
-        corners.to_vec()
+    let framed = if points.is_empty() {
+        &corners[..]
     } else {
-        points.collect()
+        points
     };
-    let mut tile = Tile::new(camera, &framed, size, MARGIN, BACKGROUND);
+    let mut tile = Tile::new(camera, framed, size, MARGIN, BACKGROUND);
     for (index, surface) in surfaces.iter().enumerate() {
         tile.face(index, surface);
     }
@@ -191,7 +202,7 @@ fn draw(
     if let Some(part) = labels {
         labels::draw(&mut tile, surfaces, part);
     }
-    tile.image
+    tile
 }
 
 /// A square of grid lines on Y = 0, under and around the model.
@@ -224,8 +235,8 @@ struct Bounds {
 
 impl Bounds {
     /// An empty project gets a metre of room standing on the floor.
-    fn of(surfaces: &[Surface]) -> Self {
-        let mut points = surfaces.iter().flat_map(|s| &s.points);
+    fn of(points: &[[f32; 3]]) -> Self {
+        let mut points = points.iter();
         let Some(&first) = points.next() else {
             return Self {
                 min: [-0.5, 0.0, -0.5],

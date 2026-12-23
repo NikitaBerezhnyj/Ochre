@@ -26,7 +26,7 @@ fn cube(name: &str, material: &str, size: f32, position: [f32; 3]) -> Value {
 }
 
 fn one(project: &Project, view: View) -> Image {
-    render(project, &[view], SIZE, None).unwrap()
+    render(project, &[view], SIZE, None, false).unwrap()
 }
 
 /// Which pure material a pixel shows, whatever its shade.
@@ -197,7 +197,7 @@ fn a_concave_face_leaves_its_notch_empty() {
 #[test]
 fn several_views_are_tiled_in_order() {
     let project = marked();
-    let sheet = render(&project, &View::ALL, SIZE, None).unwrap();
+    let sheet = render(&project, &View::ALL, SIZE, None, false).unwrap();
     assert_eq!((sheet.width, sheet.height), (3 * SIZE + 2, 2 * SIZE + 1));
     for (i, view) in View::ALL.into_iter().enumerate() {
         let alone = one(&project, view);
@@ -217,7 +217,7 @@ fn labels_mark_only_the_visible_faces_of_one_part() {
         cube("other", "green", 1.0, [3.0, 0.5, 0.0]),
     ]));
     let plain = one(&project, View::Front);
-    let labelled = render(&project, &[View::Front], SIZE, Some("body")).unwrap();
+    let labelled = render(&project, &[View::Front], SIZE, Some("body"), false).unwrap();
     let white = |image: &Image| image.pixels.iter().filter(|&&p| p == [255; 3]).count();
     assert_eq!(white(&plain), 0);
     assert!(white(&labelled) > 0);
@@ -289,9 +289,9 @@ fn an_image_becomes_a_png() {
 fn impossible_requests_say_why() {
     let project = marked();
     let message = |result: Result<Image, ochre_core::Error>| result.unwrap_err().to_string();
-    assert!(message(render(&project, &[], SIZE, None)).contains("view"));
-    assert!(message(render(&project, &View::ALL, 10_000, None)).contains("size"));
-    assert!(message(render(&project, &View::ALL, SIZE, Some("tail"))).contains("tail"));
+    assert!(message(render(&project, &[], SIZE, None, false)).contains("view"));
+    assert!(message(render(&project, &View::ALL, 10_000, None, false)).contains("size"));
+    assert!(message(render(&project, &View::ALL, SIZE, Some("tail"), false)).contains("tail"));
 }
 
 #[test]
@@ -304,4 +304,40 @@ fn a_very_long_part_seen_end_on_still_renders_quickly() {
     let image = one(&project, View::Front);
     assert!(count(&image, 'r') > 0);
     assert!(started.elapsed().as_secs() < 5);
+}
+
+const BONE: [u8; 3] = [255, 214, 0];
+
+#[test]
+fn bones_are_drawn_over_the_model_on_request() {
+    let project = build(json!([
+        cube("body", "red", 2.0, [0.0, 1.0, 0.0]),
+        {"type": "add_bone", "name": "low", "head": [0.0, 0.5, 0.0]},
+        {"type": "add_bone", "name": "high", "parent": "low", "head": [0.0, 1.5, 0.0]},
+    ]));
+    let marked = |image: &Image| image.pixels.iter().filter(|&&p| p == BONE).count();
+    assert_eq!(marked(&one(&project, View::Front)), 0);
+
+    let image = render(&project, &[View::Front], SIZE, None, true).unwrap();
+    let scale = 0.84 * SIZE as f32 / 2.0;
+    let middle = SIZE / 2;
+    // Both joints are inside the box, and so is the line between them.
+    let half = (0.5 * scale) as u32;
+    for y in [middle - half, middle, middle + half] {
+        assert_eq!(image.pixel(middle, y), BONE, "at height {y}");
+    }
+    assert_eq!(hue(image.pixel(middle + 20, middle)), Some('r'));
+}
+
+#[test]
+fn joints_outside_the_model_are_framed() {
+    let project = build(json!([
+        {"type": "add_skeleton", "preset": "humanoid", "height": 1.8},
+    ]));
+    let image = render(&project, &[View::Front], SIZE, None, true).unwrap();
+    let rows: Vec<u32> = (0..SIZE)
+        .filter(|&y| (0..SIZE).any(|x| image.pixel(x, y) == BONE))
+        .collect();
+    let height = rows[rows.len() - 1] - rows[0];
+    assert!(height > SIZE * 3 / 4, "{height}");
 }

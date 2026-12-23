@@ -48,6 +48,9 @@ enum Action {
         /// Mark the faces of this part with their ids.
         #[arg(long, value_name = "PART")]
         labels: Option<String>,
+        /// Draw the skeleton over the model.
+        #[arg(long)]
+        bones: bool,
     },
     /// Serve the same actions to an AI as MCP tools over stdin and stdout.
     Mcp,
@@ -96,8 +99,9 @@ fn run(action: Action) -> Result<String, Error> {
             views,
             size,
             labels,
+            bones,
         } => {
-            let image = draw(&load(&file)?, views, size, labels.as_deref())?;
+            let image = draw(&load(&file)?, views, size, labels.as_deref(), bones)?;
             std::fs::write(&out, image.to_png())
                 .map_err(|e| Error::new(format!("cannot write {}: {e}", out.display())))?;
             Ok(format!(
@@ -139,13 +143,14 @@ fn draw(
     views: Vec<View>,
     size: Option<u32>,
     labels: Option<&str>,
+    bones: bool,
 ) -> Result<Image, Error> {
     let views = if views.is_empty() {
         View::ALL.to_vec()
     } else {
         views
     };
-    ochre_render::render(project, &views, size.unwrap_or(384), labels)
+    ochre_render::render(project, &views, size.unwrap_or(384), labels, bones)
 }
 
 fn parse(json: &str) -> Result<Value, Error> {

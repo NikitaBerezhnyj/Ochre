@@ -71,6 +71,9 @@ struct RenderArgs {
     size: Option<u32>,
     /// Outline the visible faces of this part and mark them with their ids.
     labels: Option<String>,
+    /// Draw the skeleton over the model.
+    #[serde(default)]
+    bones: bool,
 }
 
 #[tool_router]
@@ -134,6 +137,7 @@ impl Server {
             views,
             size,
             labels,
+            bones,
         }): Parameters<RenderArgs>,
     ) -> Result<CallToolResult, String> {
         let file = self.file();
@@ -143,7 +147,7 @@ impl Server {
             .map(|name| name.parse())
             .collect::<Result<Vec<View>, _>>()
             .map_err(text)?;
-        let image = crate::draw(&project, views, size, labels.as_deref()).map_err(text)?;
+        let image = crate::draw(&project, views, size, labels.as_deref(), bones).map_err(text)?;
         let png = STANDARD.encode(image.to_png());
         Ok(CallToolResult::success(vec![ContentBlock::image(
             png,
