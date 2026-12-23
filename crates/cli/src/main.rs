@@ -1,4 +1,5 @@
 mod inspect;
+mod mcp;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -6,7 +7,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use ochre_core::{Command, Editor, Error, Project};
-use ochre_render::View;
+use ochre_render::{Image, View};
 use serde_json::Value;
 
 /// A very simple editor for low-poly models.
@@ -41,17 +42,21 @@ enum Action {
         /// front, back, left, right, top or three-quarter, separated by commas.
         #[arg(long, value_delimiter = ',')]
         views: Vec<View>,
-        /// Side of one view in pixels.
-        #[arg(long, default_value_t = 384)]
-        size: u32,
+        /// Side of one view in pixels, 384 if left out.
+        #[arg(long)]
+        size: Option<u32>,
         /// Mark the faces of this part with their ids.
         #[arg(long, value_name = "PART")]
         labels: Option<String>,
     },
+    /// Serve the same actions to an AI as MCP tools over stdin and stdout.
+    Mcp,
 }
 
 fn main() -> ExitCode {
     match run(Cli::parse().action) {
+        // Nothing may be added to the protocol on stdout.
+        Ok(output) if output.is_empty() => ExitCode::SUCCESS,
         Ok(output) => {
             println!("{output}");
             ExitCode::SUCCESS
@@ -81,7 +86,7 @@ fn run(action: Action) -> Result<String, Error> {
         }
         Action::Apply { file, json } => {
             let mut editor = Editor::new(load(&file)?)?;
-            let count = apply(&mut editor, &read(json)?)?;
+            let count = apply(&mut editor, parse(&read(json)?)?)?;
             editor.project().save(&file)?;
             Ok(format!("applied {count} command(s) to {}", file.display()))
         }
@@ -92,12 +97,7 @@ fn run(action: Action) -> Result<String, Error> {
             size,
             labels,
         } => {
-            let views = if views.is_empty() {
-                View::ALL.to_vec()
-            } else {
-                views
-            };
-            let image = ochre_render::render(&load(&file)?, &views, size, labels.as_deref())?;
+            let image = draw(&load(&file)?, views, size, labels.as_deref())?;
             std::fs::write(&out, image.to_png())
                 .map_err(|e| Error::new(format!("cannot write {}: {e}", out.display())))?;
             Ok(format!(
@@ -107,6 +107,7 @@ fn run(action: Action) -> Result<String, Error> {
                 image.height
             ))
         }
+        Action::Mcp => mcp::serve().map(|()| String::new()),
     }
 }
 
@@ -132,13 +133,31 @@ fn read(json: String) -> Result<String, Error> {
     Ok(input.trim_start_matches('\u{feff}').to_owned())
 }
 
-/// Returns how many commands were applied.
-fn apply(editor: &mut Editor, json: &str) -> Result<usize, Error> {
-    let value: Value = serde_json::from_str(json).map_err(|e| {
+/// No views means all of them.
+fn draw(
+    project: &Project,
+    views: Vec<View>,
+    size: Option<u32>,
+    labels: Option<&str>,
+) -> Result<Image, Error> {
+    let views = if views.is_empty() {
+        View::ALL.to_vec()
+    } else {
+        views
+    };
+    ochre_render::render(project, &views, size.unwrap_or(384), labels)
+}
+
+fn parse(json: &str) -> Result<Value, Error> {
+    serde_json::from_str(json).map_err(|e| {
         Error::new(format!(
             "not valid JSON: {e}; if the shell removed the quotes, pass `-` and pipe the JSON to stdin"
         ))
-    })?;
+    })
+}
+
+/// Takes one command or an array of them and returns how many were applied.
+fn apply(editor: &mut Editor, value: Value) -> Result<usize, Error> {
     match value {
         Value::Array(values) => {
             let total = values.len();

@@ -1,0 +1,182 @@
+//! The MCP server: the same actions as the command line, as tools over stdio.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use ochre_core::{Command, Editor, Error, Project};
+use ochre_render::View;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{CallToolResult, ContentBlock};
+use rmcp::schemars::{self, JsonSchema};
+use rmcp::transport::stdio;
+use rmcp::{ServerHandler, ServiceExt, tool, tool_handler, tool_router};
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::inspect::inspect;
+
+pub fn serve() -> Result<(), Error> {
+    let stopped = |e: String| Error::new(format!("the MCP server stopped: {e}"));
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| stopped(e.to_string()))?;
+    runtime.block_on(async {
+        let service = Server::default()
+            .serve(stdio())
+            .await
+            .map_err(|e| stopped(e.to_string()))?;
+        service
+            .waiting()
+            .await
+            .map_err(|e| stopped(e.to_string()))?;
+        Ok(())
+    })
+}
+
+/// Only the path is kept, so that changes made to the file by others are never overwritten.
+#[derive(Default)]
+struct Server {
+    file: Mutex<Option<PathBuf>>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct OpenArgs {
+    /// Path of the .ochre file, preferably absolute. An empty project is created if there is
+    /// no such file.
+    path: PathBuf,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct InspectArgs {
+    /// Also list the vertices and faces of this part, in the part's own axes.
+    part: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ApplyArgs {
+    /// Applied in order as one step: all of them or, if one fails, none.
+    #[schemars(with = "Vec<Command>")]
+    commands: Vec<Value>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct RenderArgs {
+    /// Any of front, back, left, right, top, three-quarter; all six if left out.
+    #[serde(default)]
+    views: Vec<String>,
+    /// Side of one view in pixels, 384 if left out.
+    size: Option<u32>,
+    /// Outline the visible faces of this part and mark them with their ids.
+    labels: Option<String>,
+}
+
+#[tool_router]
+impl Server {
+    #[tool(
+        description = "Open a project, creating it if the file does not exist. \
+        The other tools work on the project opened last."
+    )]
+    fn open_project(
+        &self,
+        Parameters(OpenArgs { path }): Parameters<OpenArgs>,
+    ) -> Result<String, String> {
+        let mut file = self.file();
+        let path = std::path::absolute(&path).map_err(|e| format!("not a usable path: {e}"))?;
+        let done = if path.exists() {
+            Project::load(&path).map_err(text)?;
+            "opened"
+        } else {
+            Project::default().save(&path).map_err(text)?;
+            "created"
+        };
+        let message = format!("{done} {}", path.display());
+        *file = Some(path);
+        Ok(message)
+    }
+
+    #[tool(
+        description = "Summarise the open project as JSON: materials, parts, bounds and, \
+        for one part on request, its vertices and faces."
+    )]
+    fn inspect(
+        &self,
+        Parameters(InspectArgs { part }): Parameters<InspectArgs>,
+    ) -> Result<String, String> {
+        let file = self.file();
+        let project = Project::load(opened(&file)?).map_err(text)?;
+        let summary = inspect(&project, part.as_deref()).map_err(text)?;
+        Ok(summary.to_json())
+    }
+
+    #[tool(description = "Change the open project and save it.")]
+    fn apply(
+        &self,
+        Parameters(ApplyArgs { commands }): Parameters<ApplyArgs>,
+    ) -> Result<String, String> {
+        let file = self.file();
+        let path = opened(&file)?;
+        let mut editor = Project::load(path).and_then(Editor::new).map_err(text)?;
+        let count = crate::apply(&mut editor, Value::Array(commands)).map_err(text)?;
+        editor.project().save(path).map_err(text)?;
+        Ok(format!("applied {count} command(s)"))
+    }
+
+    #[tool(
+        description = "Draw the open project and return the picture: one square per view, \
+        row by row in the order asked for, each framed to fit the model."
+    )]
+    fn render(
+        &self,
+        Parameters(RenderArgs {
+            views,
+            size,
+            labels,
+        }): Parameters<RenderArgs>,
+    ) -> Result<CallToolResult, String> {
+        let file = self.file();
+        let project = Project::load(opened(&file)?).map_err(text)?;
+        let views = views
+            .iter()
+            .map(|name| name.parse())
+            .collect::<Result<Vec<View>, _>>()
+            .map_err(text)?;
+        let image = crate::draw(&project, views, size, labels.as_deref()).map_err(text)?;
+        let png = STANDARD.encode(image.to_png());
+        Ok(CallToolResult::success(vec![ContentBlock::image(
+            png,
+            "image/png",
+        )]))
+    }
+
+    fn file(&self) -> MutexGuard<'_, Option<PathBuf>> {
+        // The path is assigned in one step, so a panic cannot leave it half written.
+        self.file.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[tool_handler(
+    name = "ochre",
+    instructions = "Ochre builds low-poly game models. Call open_project first, \
+change the model with apply, then look at it with render and check numbers with inspect.
+
+Units are metres. The axes are right-handed with Y up and the floor at Y = 0. Models face +Z, \
+so the model's own left is +X. Rotations are in degrees about X, then Y, then Z. A part's \
+position, rotation and scale place it in the model; mesh commands (extrude, inset, move faces or \
+vertices, bevel) and the face normals and centres that inspect lists use the part's own axes, \
+before that transform.
+
+Materials and parts are referred to by name, faces by id. Add a material before the first part."
+)]
+impl ServerHandler for Server {}
+
+fn opened(file: &Option<PathBuf>) -> Result<&Path, String> {
+    file.as_deref()
+        .ok_or_else(|| "no project is open; call open_project with a file path first".to_owned())
+}
+
+fn text(error: Error) -> String {
+    error.to_string()
+}
