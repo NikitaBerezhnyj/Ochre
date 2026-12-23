@@ -2,7 +2,7 @@
 
 ## chore: project setup
 
-- [ ] chore: set up the workspace and the app skeleton
+- [x] chore: set up the workspace and the app skeleton
   - Do: a Cargo workspace with `crates/core` (`ochre-core`), `crates/render`, `crates/export`, `crates/link`, `crates/cli` (binary `ochre`) and a Tauri 2 app in `app/` (SvelteKit, Svelte 5, TypeScript, adapter-static, `ssr = false`, crate `ochre-app`). Remove template demo code. Add the GPL-3.0 text as `LICENSE` (https://www.gnu.org/licenses/gpl-3.0.txt) and a short `README.md`.
   - Done when: the workspace and the app build.
   - Check: `cargo clippy --workspace -- -D warnings`
