@@ -101,7 +101,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Summarise the open project as JSON: materials, parts, bounds and, \
+        description = "Summarise the open project as JSON: materials, parts, bones, bounds and, \
         for one part on request, its vertices and faces."
     )]
     fn inspect(
@@ -172,7 +172,13 @@ position, rotation and scale place it in the model; mesh commands (extrude, inse
 vertices, bevel) and the face normals and centres that inspect lists use the part's own axes, \
 before that transform.
 
-Materials and parts are referred to by name, faces by id. Add a material before the first part."
+Materials, parts and bones are referred to by name, faces by id. Add a material before the \
+first part.
+
+To animate a model, give it bones (add_skeleton fits a whole set to a height, move_bone adjusts \
+them) and bind each part to one with set_part_bone. A bone's head is its joint, in model space. \
+At rest every bone has the model's axes, so for a limb hanging down a negative X rotation swings \
+it forward. Render with bones to see the joints."
 )]
 impl ServerHandler for Server {}
 

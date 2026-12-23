@@ -134,6 +134,19 @@ fn creates_changes_inspects_and_renders_a_model() {
         assert!(image["data"].as_str().unwrap().starts_with("iVBORw0KGgo"));
     }
 
+    server.ok(
+        "apply",
+        json!({"commands": [
+            {"type": "add_skeleton", "preset": "humanoid", "height": 2.0},
+            {"type": "set_part_bone", "name": "body", "bone": "Chest"},
+        ]}),
+    );
+    let summary: Value = serde_json::from_str(&server.ok("inspect", json!({}))).unwrap();
+    assert_eq!(summary["parts"][0]["bone"], "Chest");
+    assert_eq!(summary["bones"][0]["name"], "Hips");
+    let result = server.call("render", json!({"views": ["front"], "bones": true}));
+    assert_eq!(result["content"][0]["type"], "image", "{result}");
+
     let opened = server.ok("open_project", json!({"path": dir.join("m.ochre")}));
     assert!(opened.starts_with("opened "), "{opened}");
     server.stop();
