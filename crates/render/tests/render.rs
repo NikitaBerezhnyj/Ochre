@@ -105,7 +105,10 @@ fn each_view_looks_from_its_side() {
 
     let (image, red) = post(View::Top);
     assert!(centre(&image, 'g')[0] > red[0]);
-    assert!(centre(&image, 'b')[1] > red[1], "the front is at the bottom");
+    assert!(
+        centre(&image, 'b')[1] > red[1],
+        "the front is at the bottom"
+    );
 
     let (image, _) = post(View::ThreeQuarter);
     assert!(centre(&image, 'g')[0] > centre(&image, 'b')[0]);
@@ -134,7 +137,10 @@ fn every_view_frames_the_model() {
         assert!(near(l, middle - width * scale / 2.0), "{view:?} left {l}");
         assert!(near(r, middle + width * scale / 2.0), "{view:?} right {r}");
         assert!(near(t, middle - height * scale / 2.0), "{view:?} top {t}");
-        assert!(near(b, middle + height * scale / 2.0), "{view:?} bottom {b}");
+        assert!(
+            near(b, middle + height * scale / 2.0),
+            "{view:?} bottom {b}"
+        );
     }
     let [l, t, r, b] = area(&one(&project, View::ThreeQuarter), 'r').unwrap();
     assert!(l > 0 && t > 0 && r < SIZE && b < SIZE);
