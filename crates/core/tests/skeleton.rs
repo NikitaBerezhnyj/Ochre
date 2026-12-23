@@ -118,3 +118,86 @@ fn bone_commands_say_which_bones_there_are() {
     let looped = bone("self", Some("self"), [0.0; 3]);
     assert!(refused(&mut editor, looped).contains("self"));
 }
+
+fn preset(name: &str, height: f32) -> Project {
+    let mut editor = Editor::default();
+    apply(
+        &mut editor,
+        json!([{"type": "add_skeleton", "preset": name, "height": height}]),
+    );
+    editor.project().clone()
+}
+
+fn head(project: &Project, name: &str) -> [f32; 3] {
+    let found = project.skeleton.iter().find(|b| b.name == name);
+    found.unwrap_or_else(|| panic!("no bone {name}")).head
+}
+
+fn close(found: [f32; 3], expected: [f32; 3]) {
+    let off = (0..3).map(|a| (found[a] - expected[a]).abs());
+    assert!(
+        off.fold(0.0, f32::max) < 1e-5,
+        "{found:?} is not {expected:?}"
+    );
+}
+
+#[test]
+fn a_humanoid_has_the_bones_of_the_specification_at_any_height() {
+    let small = preset("humanoid", 1.0);
+    let tall = preset("humanoid", 2.0);
+    let mut expected: Vec<String> = ["Hips", "Spine", "Chest", "Neck", "Head"]
+        .map(str::to_owned)
+        .into();
+    for limb in [
+        "UpperArm", "LowerArm", "Hand", "UpperLeg", "LowerLeg", "Foot",
+    ] {
+        expected.extend([format!("{limb}_L"), format!("{limb}_R")]);
+    }
+    expected.sort();
+    let mut names: Vec<_> = tall.skeleton.iter().map(|b| b.name.clone()).collect();
+    names.sort();
+    assert_eq!(names, expected);
+
+    for bone in &small.skeleton {
+        close(head(&tall, &bone.name), bone.head.map(|c| c * 2.0));
+        assert!(bone.head[1] > 0.0 && bone.head[1] < 1.0, "{}", bone.name);
+        if let Some(stem) = bone.name.strip_suffix("_L") {
+            let [x, y, z] = bone.head;
+            assert!(x > 0.0, "the model's left is +X");
+            close(head(&small, &format!("{stem}_R")), [-x, y, z]);
+        }
+    }
+    let parent = |name: &str| {
+        let bone = tall.skeleton.iter().find(|b| b.name == name).unwrap();
+        bone.parent.clone()
+    };
+    assert_eq!(parent("Hips"), None);
+    assert_eq!(parent("UpperArm_R").as_deref(), Some("Chest"));
+    assert_eq!(parent("Foot_R").as_deref(), Some("LowerLeg_R"));
+}
+
+#[test]
+fn a_quadruped_stands_on_four_legs_facing_front() {
+    let small = preset("quadruped", 0.5);
+    let tall = preset("quadruped", 1.5);
+    assert_eq!(small.skeleton.len(), 18);
+    for bone in &small.skeleton {
+        close(head(&tall, &bone.name), bone.head.map(|c| c * 3.0));
+        if let Some(stem) = bone.name.strip_suffix("_L") {
+            let [x, y, z] = bone.head;
+            close(head(&small, &format!("{stem}_R")), [-x, y, z]);
+        }
+    }
+    assert!(head(&tall, "Head")[2] > head(&tall, "Hips")[2]);
+    assert!(head(&tall, "FrontFoot_L")[2] > 0.0);
+    assert!(head(&tall, "BackFoot_L")[2] < 0.0);
+}
+
+#[test]
+fn a_skeleton_needs_a_height_and_an_empty_project() {
+    let mut editor = arm();
+    let again = json!({"type": "add_skeleton", "preset": "humanoid", "height": 1.8});
+    assert!(refused(&mut editor, again.clone()).contains("already has bones"));
+    let flat = json!({"type": "add_skeleton", "preset": "humanoid", "height": 0.0});
+    assert!(refused(&mut Editor::default(), flat).contains("height"));
+}

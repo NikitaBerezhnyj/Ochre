@@ -11,6 +11,7 @@ pub use editor::Editor;
 pub use eval::Surface;
 pub use mesh_ops::{Direction, Faces};
 pub use model::{Bone, BonePose, Clip, Easing, Face, Keyframe, Material, Part, Project, Transform};
+pub use skeleton::Preset;
 
 /// A message saying what was wrong, meant to be shown to a person or an AI.
 #[derive(Debug, Clone, PartialEq)]

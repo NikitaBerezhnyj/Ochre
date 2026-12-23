@@ -5,7 +5,7 @@ use crate::mesh_ops;
 use crate::model::unknown;
 use crate::shapes::{self, Mesh};
 use crate::skeleton;
-use crate::{Bone, Error, Face, Faces, Material, Part, Project, Transform};
+use crate::{Bone, Error, Face, Faces, Material, Part, Preset, Project, Transform};
 
 /// One change to a project. Materials, parts and bones are referred to by name.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -196,6 +196,9 @@ pub enum Command {
     /// Its child bones and bound parts move to its parent, or become roots and unbound.
     /// Clips forget it.
     DeleteBone { name: String },
+    /// A whole skeleton for a character standing on the floor, facing +Z, `height` metres
+    /// tall from the floor to the top of its head. Only for a project without bones.
+    AddSkeleton { preset: Preset, height: f32 },
 }
 
 fn default_scale() -> [f32; 3] {
@@ -393,7 +396,7 @@ impl Command {
                 copy.name = new_name;
                 mesh_ops::mirror(&mut copy);
                 copy.bone = copy.bone.map(|bone| {
-                    other_side(&bone)
+                    skeleton::other_side(&bone)
                         .filter(|other| project.skeleton.iter().any(|b| &b.name == other))
                         .unwrap_or(bone)
                 });
@@ -415,15 +418,12 @@ impl Command {
                 let parent = bone(project, &name)?.parent.clone();
                 skeleton::delete(project, &name, parent);
             }
+            Self::AddSkeleton { preset, height } => {
+                skeleton::add_preset(project, preset, height)?;
+            }
         }
         Ok(())
     }
-}
-
-fn other_side(bone: &str) -> Option<String> {
-    bone.strip_suffix("_L")
-        .map(|stem| format!("{stem}_R"))
-        .or_else(|| bone.strip_suffix("_R").map(|stem| format!("{stem}_L")))
 }
 
 fn push_shape(
