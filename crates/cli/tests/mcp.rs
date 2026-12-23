@@ -139,11 +139,16 @@ fn creates_changes_inspects_and_renders_a_model() {
         json!({"commands": [
             {"type": "add_skeleton", "preset": "humanoid", "height": 2.0},
             {"type": "set_part_bone", "name": "body", "bone": "Chest"},
+            {"type": "add_clip", "name": "bow", "length": 1.0, "loop": true},
+            {"type": "set_keyframe", "clip": "bow", "time": 0.5,
+             "pose": {"Chest": {"rotation": [30, 0, 0]}}},
         ]}),
     );
     let summary: Value = serde_json::from_str(&server.ok("inspect", json!({}))).unwrap();
     assert_eq!(summary["parts"][0]["bone"], "Chest");
     assert_eq!(summary["bones"][0]["name"], "Hips");
+    assert_eq!(summary["clips"][0]["loop"], true);
+    assert_eq!(summary["clips"][0]["keyframes"][0]["easing"], "linear");
     let result = server.call("render", json!({"views": ["front"], "bones": true}));
     assert_eq!(result["content"][0]["type"], "image", "{result}");
 
