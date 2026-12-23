@@ -53,7 +53,7 @@
   - Done when: sampled poses match expected values, including mirrored ones and the loop seam.
   - Check: `cargo test -p ochre-core --test clips`
 
-- [ ] feat: render clips as contact sheets
+- [x] feat: render clips as contact sheets
   - Do: contact sheet of evenly spaced frames from a chosen view with a fixed framing across frames; CLI `sheet`; MCP render clip tool returning the image and the frame times.
   - Done when: frames of a moving part differ in the expected direction. Look at a sample sheet yourself.
   - Check: `cargo test -p ochre-render --test sheet`
