@@ -167,7 +167,9 @@ fn every_command_can_be_undone_and_redone() {
 #[test]
 fn a_batch_is_one_step_and_a_new_change_drops_redo() {
     let mut editor = editor();
+    assert!(editor.can_undo() && !editor.can_redo());
     assert!(editor.undo());
+    assert!(!editor.can_undo() && editor.can_redo());
     assert_eq!(editor.project(), &Project::default());
     assert!(!editor.undo());
 
