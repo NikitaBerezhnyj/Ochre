@@ -170,6 +170,13 @@ pub enum Command {
         name: String,
         faces: Faces,
     },
+    /// Pulls faces out along their shared normal, adding walls around them; a negative
+    /// distance pushes them in. Neighbouring faces move together and keep their ids.
+    ExtrudeFaces {
+        name: String,
+        faces: Faces,
+        distance: f32,
+    },
 }
 
 fn default_scale() -> [f32; 3] {
@@ -352,6 +359,11 @@ impl Command {
             Self::DeleteFaces { name, faces } => {
                 mesh_ops::delete_faces(part(project, &name)?, &faces)?;
             }
+            Self::ExtrudeFaces {
+                name,
+                faces,
+                distance,
+            } => mesh_ops::extrude_faces(part(project, &name)?, &faces, distance)?,
         }
         Ok(())
     }

@@ -229,3 +229,80 @@ fn impossible_edits_are_refused() {
     let error = serde_json::from_value::<Command>(typo).unwrap_err();
     assert!(error.to_string().contains("\"+y\""), "{error}");
 }
+
+#[test]
+fn extruding_a_face_adds_walls_and_keeps_its_id() {
+    let mut editor = cube();
+    let before = editor.project().parts[0].clone();
+    let part = apply(
+        &mut editor,
+        json!({"type": "extrude_faces", "faces": "+y", "distance": 1}),
+    );
+    assert_eq!((part.vertices.len(), part.faces.len()), (12, 10));
+    assert_face(
+        &part,
+        2,
+        &[[-1., 2., -1.], [-1., 2., 1.], [1., 2., 1.], [1., 2., -1.]],
+    );
+    assert_untouched(&before, &part, &[0, 1, 3, 4, 5]);
+    assert_eq!(part.next_face_id, 10);
+    assert_closed(&part, 12.0);
+
+    let mut editor = cube();
+    let part = apply(
+        &mut editor,
+        json!({"type": "extrude_faces", "faces": [2], "distance": -0.5}),
+    );
+    assert_closed(&part, 6.0);
+}
+
+#[test]
+fn neighbouring_faces_extrude_together_and_separate_ones_apart() {
+    let mut editor = cube();
+    // +x and +y share an edge: they move together, diagonally, with no wall between.
+    let part = apply(
+        &mut editor,
+        json!({"type": "extrude_faces", "faces": [0, 2], "distance": std::f32::consts::SQRT_2}),
+    );
+    assert_eq!((part.vertices.len(), part.faces.len()), (14, 12));
+    assert_face(
+        &part,
+        2,
+        &[[0., 2., -1.], [0., 2., 1.], [2., 2., 1.], [2., 2., -1.]],
+    );
+    // The L-shaped cross-section grew from 4 to 8, over a depth of 2.
+    assert_closed(&part, 16.0);
+
+    let mut editor = cube();
+    let part = apply(
+        &mut editor,
+        json!({"type": "extrude_faces", "faces": [0, 1], "distance": 1}),
+    );
+    assert_eq!((part.vertices.len(), part.faces.len()), (16, 14));
+    assert_closed(&part, 16.0);
+}
+
+#[test]
+fn extruding_a_plane_leaves_it_open_underneath() {
+    let mut editor = editor_with("add_plane", json!({"size": [2, 2]}));
+    let part = apply(
+        &mut editor,
+        json!({"type": "extrude_faces", "faces": "+y", "distance": 1}),
+    );
+    assert_eq!((part.vertices.len(), part.faces.len()), (8, 5));
+    assert_all_vertices_used(&part);
+}
+
+#[test]
+fn impossible_extrusions_are_refused() {
+    let mut editor = cube();
+    let cases = [
+        (json!([2]), 0.0, "other than 0"),
+        (json!([0, 1, 2, 3, 4, 5]), 1.0, "closed surface"),
+        (json!([0, 1, 4, 5]), 1.0, "opposite directions"),
+    ];
+    for (faces, distance, expected) in cases {
+        let value = json!({"type": "extrude_faces", "faces": faces, "distance": distance});
+        refused(&mut editor, value, expected);
+    }
+}

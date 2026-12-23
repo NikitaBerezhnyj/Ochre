@@ -1,6 +1,6 @@
 //! Edits to the mesh of one part, all in the part's own axes and units.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -154,6 +154,99 @@ pub(crate) fn delete_faces(part: &mut Part, faces: &Faces) -> Result<(), Error> 
     part.faces.retain(|f| !ids.contains(&f.id));
     drop_unused_vertices(part);
     Ok(())
+}
+
+pub(crate) fn extrude_faces(part: &mut Part, faces: &Faces, distance: f32) -> Result<(), Error> {
+    if distance == 0.0 || !distance.is_finite() {
+        return Err(Error::new("the distance must be a number other than 0"));
+    }
+    for region in regions(part, select(part, faces)?) {
+        extrude_region(part, &region, distance)?;
+    }
+    drop_unused_vertices(part);
+    Ok(())
+}
+
+/// Splits faces into groups connected by shared edges.
+fn regions(part: &Part, mut left: Vec<usize>) -> Vec<Vec<usize>> {
+    let mut regions = Vec::new();
+    while let Some(first) = left.pop() {
+        let mut region = vec![first];
+        let mut checked = 0;
+        while checked < region.len() {
+            let reversed: HashSet<_> = edges(&part.faces[region[checked]])
+                .map(|(a, b)| (b, a))
+                .collect();
+            left.retain(|&i| {
+                let touches = edges(&part.faces[i]).any(|e| reversed.contains(&e));
+                if touches {
+                    region.push(i);
+                }
+                !touches
+            });
+            checked += 1;
+        }
+        regions.push(region);
+    }
+    regions
+}
+
+fn extrude_region(part: &mut Part, region: &[usize], distance: f32) -> Result<(), Error> {
+    let inner: HashSet<_> = region.iter().flat_map(|&i| edges(&part.faces[i])).collect();
+    let border: Vec<(usize, usize)> = region
+        .iter()
+        .flat_map(|&i| edges(&part.faces[i]))
+        .filter(|&(a, b)| !inner.contains(&(b, a)))
+        .collect();
+    if border.is_empty() {
+        return Err(Error::new(
+            "a whole closed surface cannot be extruded, select only some of its faces",
+        ));
+    }
+    if border.iter().map(|e| e.0).collect::<HashSet<_>>().len() != border.len() {
+        return Err(Error::new(
+            "the selected faces pinch together at a corner, extrude them in separate steps",
+        ));
+    }
+
+    let (mut sum, mut area) = ([0.0; 3], 0.0);
+    for &i in region {
+        let n = normal(&points(part, &part.faces[i].vertices));
+        sum = add(sum, n);
+        area += length(n);
+    }
+    if length(sum) <= area * 1e-3 {
+        return Err(Error::new(
+            "the selected faces look in opposite directions, extrude them in separate steps",
+        ));
+    }
+    let offset = unit(sum).map(|c| c * distance);
+
+    let mut moved = HashMap::new();
+    for &i in region {
+        for v in &mut part.faces[i].vertices {
+            *v = *moved.entry(*v).or_insert_with(|| {
+                part.vertices.push(add(part.vertices[*v], offset));
+                part.vertices.len() - 1
+            });
+        }
+    }
+    for (a, b) in border {
+        push_face(part, vec![a, b, moved[&b], moved[&a]]);
+    }
+    Ok(())
+}
+
+/// The sides of a face, each walked the way the face goes round.
+fn edges(face: &Face) -> impl Iterator<Item = (usize, usize)> {
+    let v = &face.vertices;
+    (0..v.len()).map(|i| (v[i], v[(i + 1) % v.len()]))
+}
+
+fn push_face(part: &mut Part, vertices: Vec<usize>) {
+    let id = part.next_face_id;
+    part.faces.push(Face { id, vertices });
+    part.next_face_id += 1;
 }
 
 fn drop_unused_vertices(part: &mut Part) {
