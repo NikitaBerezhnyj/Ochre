@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use ochre_core::{Command, Editor, Part};
+use ochre_core::{Bone, Command, Editor, Part};
 use serde_json::{Value, json};
 
 type Vector = [f32; 3];
@@ -367,4 +367,75 @@ fn impossible_insets_are_refused() {
     let mut editor = editor_with("add_part", arrow);
     let value = json!({"type": "inset_faces", "faces": [0], "amount": 0.1});
     refused(&mut editor, value, "convex");
+}
+
+/// Where the model puts a vertex: scaled, turned about X, Y and Z, then moved.
+fn placed(part: &Part, v: Vector) -> Vector {
+    let t = part.transform;
+    let mut p: Vector = std::array::from_fn(|a| v[a] * t.scale[a]);
+    for (axis, degrees) in t.rotation.into_iter().enumerate() {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
+        (p[a], p[b]) = (p[a] * cos - p[b] * sin, p[a] * sin + p[b] * cos);
+    }
+    std::array::from_fn(|a| p[a] + t.position[a])
+}
+
+#[test]
+fn a_mirrored_part_is_the_reflection_of_the_original() {
+    let mut editor = cube();
+    apply(
+        &mut editor,
+        json!({"type": "extrude_faces", "faces": "+x", "distance": 1}),
+    );
+    apply(
+        &mut editor,
+        json!({"type": "set_part_transform", "position": [2, 1, 3], "rotation": [20, 30, 40], "scale": [1, 2, 3]}),
+    );
+    apply(
+        &mut editor,
+        json!({"type": "mirror_part", "new_name": "other"}),
+    );
+    let [original, copy] = &editor.project().parts[..] else {
+        panic!("expected two parts");
+    };
+    assert_eq!(copy.name, "other");
+    for (face, mirrored) in original.faces.iter().zip(&copy.faces) {
+        assert_eq!(face.id, mirrored.id);
+        // Reversed, so that the reflected face still winds counter-clockwise.
+        let expected = points(original, face.id).into_iter().rev();
+        for (a, b) in expected.zip(points(copy, face.id)) {
+            let (a, b) = (placed(original, a), placed(copy, b));
+            assert!(
+                (a[0] + b[0]).abs() < 1e-4
+                    && (a[1] - b[1]).abs() < 1e-4
+                    && (a[2] - b[2]).abs() < 1e-4,
+                "{a:?} {b:?}"
+            );
+        }
+    }
+    assert_closed(copy, 12.0);
+}
+
+#[test]
+fn a_mirrored_part_moves_to_the_bone_on_the_other_side() {
+    let mut project = cube().project().clone();
+    project.skeleton = ["Hand_L", "Hand_R", "Foot_L"]
+        .map(|name| Bone {
+            name: name.into(),
+            parent: None,
+            head: [0.0; 3],
+        })
+        .into();
+    for (bone, expected) in [("Hand_L", "Hand_R"), ("Foot_L", "Foot_L")] {
+        project.parts[0].bone = Some(bone.into());
+        let mut editor = Editor::new(project.clone()).unwrap();
+        apply(
+            &mut editor,
+            json!({"type": "mirror_part", "new_name": "other"}),
+        );
+        assert_eq!(editor.project().parts[1].bone.as_deref(), Some(expected));
+    }
+    let value = json!({"type": "mirror_part", "new_name": "shape"});
+    refused(&mut cube(), value, "already");
 }

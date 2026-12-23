@@ -184,6 +184,12 @@ pub enum Command {
         faces: Faces,
         amount: f32,
     },
+    /// Adds a mirror image of a part on the other side of the model's X = 0 plane,
+    /// with the same face ids. A `_L` or `_R` bone is swapped for its counterpart.
+    MirrorPart {
+        name: String,
+        new_name: String,
+    },
 }
 
 fn default_scale() -> [f32; 3] {
@@ -376,9 +382,26 @@ impl Command {
                 faces,
                 amount,
             } => mesh_ops::inset_faces(part(project, &name)?, &faces, amount)?,
+            Self::MirrorPart { name, new_name } => {
+                let mut copy = part(project, &name)?.clone();
+                copy.name = new_name;
+                mesh_ops::mirror(&mut copy);
+                copy.bone = copy.bone.map(|bone| {
+                    other_side(&bone)
+                        .filter(|other| project.skeleton.iter().any(|b| &b.name == other))
+                        .unwrap_or(bone)
+                });
+                project.parts.push(copy);
+            }
         }
         Ok(())
     }
+}
+
+fn other_side(bone: &str) -> Option<String> {
+    bone.strip_suffix("_L")
+        .map(|stem| format!("{stem}_R"))
+        .or_else(|| bone.strip_suffix("_R").map(|stem| format!("{stem}_L")))
 }
 
 fn push_shape(

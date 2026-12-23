@@ -223,6 +223,20 @@ fn inset_polygon(points: &[Vector], amount: f32) -> Result<Vec<Vector>, Error> {
     Ok(inner)
 }
 
+/// Reflects a part across the model's X = 0 plane, its place included.
+pub(crate) fn mirror(part: &mut Part) {
+    for v in &mut part.vertices {
+        v[0] = -v[0];
+    }
+    for face in &mut part.faces {
+        face.vertices.reverse();
+    }
+    let t = &mut part.transform;
+    t.position[0] = -t.position[0];
+    t.rotation[1] = -t.rotation[1];
+    t.rotation[2] = -t.rotation[2];
+}
+
 /// Splits faces into groups connected by shared edges.
 fn regions(part: &Part, mut left: Vec<usize>) -> Vec<Vec<usize>> {
     let mut regions = Vec::new();
