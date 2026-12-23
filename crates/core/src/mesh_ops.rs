@@ -418,6 +418,11 @@ fn extrude_region(part: &mut Part, region: &[usize], distance: f32) -> Result<()
     }
     for (a, b) in border {
         push_face(part, vec![a, b, moved[&b], moved[&a]]);
+        if !part.faces.last().is_some_and(|wall| has_area(part, wall)) {
+            return Err(Error::new(
+                "a side of the selection runs along the pull direction, extrude these faces in separate steps",
+            ));
+        }
     }
     Ok(())
 }
@@ -459,7 +464,12 @@ fn points(part: &Part, vertices: &[usize]) -> Vec<Vector> {
 }
 
 fn has_area(part: &Part, face: &Face) -> bool {
-    length(normal(&points(part, &face.vertices))) > 1e-10
+    let points = points(part, &face.vertices);
+    let longest = (0..points.len())
+        .map(|i| length(sub(points[(i + 1) % points.len()], points[i])))
+        .fold(0.0, f32::max);
+    // Relative to its size, so that rounding noise does not count as area.
+    length(normal(&points)) > longest * longest * 1e-6
 }
 
 /// Newell's method: points out of the counter-clockwise side, twice the area long.

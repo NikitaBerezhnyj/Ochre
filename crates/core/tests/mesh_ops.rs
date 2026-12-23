@@ -158,12 +158,12 @@ fn vertices_turn_about_x_then_y_then_z() {
     // Vertex 7 is (1, 1, 1) and vertex 0 is (-1, -1, -1), so the middle is the origin.
     let part = apply(
         &mut editor,
-        json!({"type": "transform_vertices", "vertices": [0, 7, 7], "rotation": [90, 90, 0]}),
+        json!({"type": "transform_vertices", "vertices": [0, 7, 7], "rotation": [90, 90, 0], "scale": [2, 2, 2]}),
     );
-    // X takes (1, 1, 1) to (1, -1, 1), then Y takes that to (1, -1, -1).
+    // Doubled to (2, 2, 2), X takes it to (2, -2, 2), then Y to (2, -2, -2).
     let moved = part.vertices[7];
     assert!(
-        (0..3).all(|a| (moved[a] - [1., -1., -1.][a]).abs() < 1e-5),
+        (0..3).all(|a| (moved[a] - [2., -2., -2.][a]).abs() < 1e-5),
         "{moved:?}"
     );
     assert_eq!(part.vertices[1], [1.0, -1.0, -1.0]);
@@ -304,6 +304,7 @@ fn impossible_extrusions_are_refused() {
         (json!([2]), 0.0, "other than 0"),
         (json!([0, 1, 2, 3, 4, 5]), 1.0, "closed surface"),
         (json!([0, 1, 4, 5]), 1.0, "opposite directions"),
+        (json!([0, 1, 2]), 1.0, "along the pull direction"),
     ];
     for (faces, distance, expected) in cases {
         let value = json!({"type": "extrude_faces", "faces": faces, "distance": distance});
