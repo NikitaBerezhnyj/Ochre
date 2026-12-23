@@ -2101,6 +2101,7 @@ dependencies = [
  "base64 0.22.1",
  "clap",
  "ochre-core",
+ "ochre-export",
  "ochre-render",
  "rmcp",
  "serde",

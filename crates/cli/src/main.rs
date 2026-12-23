@@ -67,6 +67,12 @@ enum Action {
         #[arg(long)]
         size: Option<u32>,
     },
+    /// Write a project as a model for a game engine.
+    Export {
+        file: PathBuf,
+        /// A name ending in .glb.
+        out: PathBuf,
+    },
     /// Serve the same actions to an AI as MCP tools over stdin and stdout.
     Mcp,
 }
@@ -129,6 +135,10 @@ fn run(action: Action) -> Result<String, Error> {
         } => {
             let (image, times) = sheet(&load(&file)?, &clip, view, frames, size)?;
             Ok(format!("{}\n{}", write(&out, &image)?, frame_times(&times)))
+        }
+        Action::Export { file, out } => {
+            ochre_export::export(&load(&file)?, &out)?;
+            Ok(format!("wrote {}", out.display()))
         }
         Action::Mcp => mcp::serve().map(|()| String::new()),
     }
