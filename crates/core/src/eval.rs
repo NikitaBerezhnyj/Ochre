@@ -1,7 +1,7 @@
 //! The project as the renderers and exporters see it: faces placed in the model.
 
 use crate::mesh_ops::{normal, rotate, unit};
-use crate::{Project, Transform};
+use crate::{Face, Part, Project, Transform};
 
 /// One face of a part in model space.
 #[derive(Debug, Clone, PartialEq)]
@@ -16,6 +16,17 @@ pub struct Surface<'a> {
     pub points: Vec<[f32; 3]>,
     /// Indices into `points`, covering the face.
     pub triangles: Vec<[usize; 3]>,
+}
+
+impl Part {
+    /// The unit normal and the middle of one of its faces, in the part's own axes,
+    /// which are the ones mesh commands work in.
+    pub fn face_geometry(&self, face: &Face) -> ([f32; 3], [f32; 3]) {
+        let points: Vec<_> = face.vertices.iter().map(|&v| self.vertices[v]).collect();
+        let middle =
+            std::array::from_fn(|a| points.iter().map(|p| p[a]).sum::<f32>() / points.len() as f32);
+        (unit(normal(&points)), middle)
+    }
 }
 
 impl Project {
