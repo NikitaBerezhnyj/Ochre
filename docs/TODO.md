@@ -67,7 +67,7 @@
 
 ## feat: window
 
-- [ ] feat: show the project in the window
+- [x] feat: show the project in the window
   - Do: the layout and tokens of docs/design/main-window.md. The project lives in the Rust side of the app; the UI receives evaluated mesh data and draws it with Three.js (orbit, pan, zoom, grid). New, open, save, export, parts list, selection by click, undo and redo with hotkeys.
   - Done when: `npm --prefix app run check` passes and you have run the app, opened a sample project and looked at it.
 

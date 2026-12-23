@@ -378,7 +378,6 @@
   main {
     position: relative;
     overflow: hidden;
-    background: var(--raised);
   }
 
   main :global(canvas) {
