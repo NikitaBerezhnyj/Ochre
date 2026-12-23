@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{Error, Face, Part};
@@ -12,7 +13,7 @@ type Vector = [f32; 3];
 const TIE: f32 = 1e-4;
 
 /// Face ids, or a direction that picks every face looking that way.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(
     untagged,
     expecting = "faces must be a list of face ids or one of \"+x\", \"-x\", \"+y\", \"-y\", \"+z\", \"-z\""
@@ -22,7 +23,7 @@ pub enum Faces {
     Direction(Direction),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub enum Direction {
     #[serde(rename = "+x")]
     PlusX,

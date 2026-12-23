@@ -1,3 +1,4 @@
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::mesh_ops;
@@ -6,11 +7,13 @@ use crate::shapes::{self, Mesh};
 use crate::{Error, Face, Faces, Material, Part, Project, Transform};
 
 /// One change to a project. Materials, parts and bones are referred to by name.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    /// A colour that parts are painted with.
     AddMaterial {
         name: String,
+        /// sRGB, each channel from 0 to 1.
         color: [f32; 3],
         #[serde(default = "default_roughness")]
         roughness: f32,
@@ -24,17 +27,12 @@ pub enum Command {
         roughness: Option<f32>,
         metallic: Option<f32>,
     },
-    RenameMaterial {
-        name: String,
-        new_name: String,
-    },
-    DuplicateMaterial {
-        name: String,
-        new_name: String,
-    },
-    DeleteMaterial {
-        name: String,
-    },
+    /// Parts follow the new name.
+    RenameMaterial { name: String, new_name: String },
+    /// Copies a material under a new name.
+    DuplicateMaterial { name: String, new_name: String },
+    /// Only a material that no part uses can be deleted.
+    DeleteMaterial { name: String },
     /// Faces list indices into `vertices`, counter-clockwise seen from outside.
     /// Face ids are numbered from 0 in the given order.
     AddPart {
@@ -120,17 +118,12 @@ pub enum Command {
         #[serde(default)]
         position: [f32; 3],
     },
-    RenamePart {
-        name: String,
-        new_name: String,
-    },
-    DuplicatePart {
-        name: String,
-        new_name: String,
-    },
-    DeletePart {
-        name: String,
-    },
+    /// Gives a part a new name.
+    RenamePart { name: String, new_name: String },
+    /// Copies a part under a new name, in the same place.
+    DuplicatePart { name: String, new_name: String },
+    /// Removes a part.
+    DeletePart { name: String },
     /// Changes only the given components; rotation is in degrees.
     SetPartTransform {
         name: String,
@@ -138,10 +131,8 @@ pub enum Command {
         rotation: Option<[f32; 3]>,
         scale: Option<[f32; 3]>,
     },
-    SetPartMaterial {
-        name: String,
-        material: String,
-    },
+    /// Paints a part with another material.
+    SetPartMaterial { name: String, material: String },
     /// Moves, turns and resizes faces around their middle, in the part's own axes.
     /// Neighbouring faces stretch to follow.
     TransformFaces {
@@ -167,10 +158,8 @@ pub enum Command {
         #[serde(default = "default_scale")]
         scale: [f32; 3],
     },
-    DeleteFaces {
-        name: String,
-        faces: Faces,
-    },
+    /// Removes faces, leaving a hole.
+    DeleteFaces { name: String, faces: Faces },
     /// Pulls faces out along their shared normal, adding walls around them; a negative
     /// distance pushes them in. Neighbouring faces move together and keep their ids.
     ExtrudeFaces {
@@ -187,16 +176,10 @@ pub enum Command {
     },
     /// Adds a mirror image of a part on the other side of the model's X = 0 plane,
     /// with the same face ids. A `_L` or `_R` bone is swapped for its counterpart.
-    MirrorPart {
-        name: String,
-        new_name: String,
-    },
+    MirrorPart { name: String, new_name: String },
     /// Cuts every edge of a closed convex part with one flat strip, `amount` from the
     /// edge on both sides. The original faces shrink and keep their ids.
-    BevelPart {
-        name: String,
-        amount: f32,
-    },
+    BevelPart { name: String, amount: f32 },
 }
 
 fn default_scale() -> [f32; 3] {
