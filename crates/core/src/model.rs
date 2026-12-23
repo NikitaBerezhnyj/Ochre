@@ -157,6 +157,11 @@ impl Project {
         found.ok_or_else(|| unknown("part", name, self.parts.iter().map(|p| &p.name)))
     }
 
+    pub fn clip(&self, name: &str) -> Result<&Clip, Error> {
+        let found = self.clips.iter().find(|c| c.name == name);
+        found.ok_or_else(|| unknown("clip", name, self.clips.iter().map(|c| &c.name)))
+    }
+
     pub(crate) fn validate(&self) -> Result<(), Error> {
         if self.version != VERSION {
             return Err(Error::new(format!(
