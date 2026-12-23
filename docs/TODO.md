@@ -48,7 +48,7 @@
   - Done when: rotating a bone moves its parts and descendants to the expected coordinates.
   - Check: `cargo test -p ochre-core --test skeleton`
 
-- [ ] feat: add clips and keyframes
+- [x] feat: add clips and keyframes
   - Do: clip and keyframe commands, easing, looping, pose mirroring, evaluation of a clip at any time.
   - Done when: sampled poses match expected values, including mirrored ones and the loop seam.
   - Check: `cargo test -p ochre-core --test clips`
