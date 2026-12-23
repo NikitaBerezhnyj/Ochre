@@ -2,10 +2,34 @@
 
 use std::collections::BTreeSet;
 
-use crate::{BonePose, Clip, Easing, Error, Keyframe, Pose};
+use crate::skeleton::other_side;
+use crate::{BonePose, Clip, Easing, Error, Keyframe, Pose, Project};
 
 /// Times closer than this, in seconds, name the same keyframe.
 const SAME_TIME: f32 = 1e-3;
+
+impl Project {
+    /// The same pose seen in a mirror: left and right bones trade places.
+    pub fn mirrored_pose(&self, pose: &Pose) -> Pose {
+        pose.iter()
+            .map(|(bone, pose)| {
+                let other = other_side(bone)
+                    .filter(|other| self.skeleton.iter().any(|b| &b.name == other))
+                    .unwrap_or_else(|| bone.clone());
+                // Subtracting from 0 keeps "-0.0" out of the project file.
+                let [x, y, z] = pose.rotation;
+                let rotation = [x, 0.0 - y, 0.0 - z];
+                let [x, y, z] = pose.translation;
+                let translation = [0.0 - x, y, z];
+                let pose = BonePose {
+                    rotation,
+                    translation,
+                };
+                (other, pose)
+            })
+            .collect()
+    }
+}
 
 impl Clip {
     /// The pose `time` seconds into the clip. A looping clip repeats for any time; another
@@ -92,6 +116,10 @@ pub(crate) fn delete_keyframe(clip: &mut Clip, time: f32) -> Result<(), Error> {
     let index = existing(clip, time)?;
     clip.keyframes.remove(index);
     Ok(())
+}
+
+pub(crate) fn keyframe(clip: &Clip, time: f32) -> Result<&Keyframe, Error> {
+    existing(clip, time).map(|index| &clip.keyframes[index])
 }
 
 fn insert(clip: &mut Clip, key: Keyframe) {

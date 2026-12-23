@@ -251,3 +251,90 @@ fn a_movement_between_keyframes_is_sampled_too() {
     close(pose["Hips"].translation, [0.0, 0.1, 0.0]);
     close(pose["Hips"].rotation, [0.0; 3]);
 }
+
+/// A pose with something in every number, on bones of both sides and the middle.
+fn lopsided() -> Value {
+    let bone = |r: [f32; 3], t: [f32; 3]| json!({"rotation": r, "translation": t});
+    json!({
+        "Hips": bone([5.0, 10.0, 15.0], [0.1, 0.2, 0.3]),
+        "Chest": bone([0.0, 20.0, -10.0], [0.0; 3]),
+        "UpperArm_L": bone([-40.0, 25.0, 70.0], [0.05, 0.0, 0.0]),
+        "LowerArm_L": bone([-30.0, 0.0, 0.0], [0.0; 3]),
+        "UpperLeg_R": bone([35.0, -15.0, 5.0], [0.0; 3]),
+    })
+}
+
+fn mirror(time: f32, new_time: Option<f32>) -> Value {
+    json!({"type": "mirror_keyframe", "clip": "walk", "time": time, "new_time": new_time})
+}
+
+#[test]
+fn a_mirrored_keyframe_swaps_left_and_right() {
+    let mut editor = humanoid();
+    apply(
+        &mut editor,
+        json!([
+            {"type": "set_keyframe", "clip": "walk", "time": 0.0, "easing": "ease_in_out",
+             "pose": lopsided()},
+            mirror(0.0, Some(0.5)),
+        ]),
+    );
+    let keys = &editor.project().clips[0].keyframes;
+    assert_eq!(keys[1].easing, Easing::EaseInOut);
+    let pose = &keys[1].pose;
+    assert_eq!(
+        pose.keys().collect::<Vec<_>>(),
+        ["Chest", "Hips", "LowerArm_R", "UpperArm_R", "UpperLeg_L"]
+    );
+    close(pose["Hips"].rotation, [5.0, -10.0, -15.0]);
+    close(pose["Hips"].translation, [-0.1, 0.2, 0.3]);
+    close(pose["UpperArm_R"].rotation, [-40.0, -25.0, -70.0]);
+    close(pose["UpperArm_R"].translation, [-0.05, 0.0, 0.0]);
+    close(pose["UpperLeg_L"].rotation, [35.0, 15.0, -5.0]);
+
+    // Twice is where it started, in place or not.
+    let original = keys[0].pose.clone();
+    apply(&mut editor, json!([mirror(0.5, None)]));
+    assert_eq!(editor.project().clips[0].keyframes[1].pose, original);
+    assert_eq!(times(editor.project()), [0.0, 0.5]);
+
+    assert!(refused(&mut editor, mirror(0.25, None)).contains("at 0, 0.5 s"));
+    assert!(refused(&mut editor, mirror(0.0, Some(2.0))).contains("outside"));
+}
+
+#[test]
+fn a_mirrored_pose_puts_every_joint_in_the_mirror_place() {
+    let mut editor = humanoid();
+    apply(
+        &mut editor,
+        json!([{"type": "set_keyframe", "clip": "walk", "time": 0.0, "pose": lopsided()}]),
+    );
+    let project = editor.project();
+    let pose = project.clips[0].pose_at(0.0);
+    let posed = project.posed_heads(&pose);
+    let mirrored = project.posed_heads(&project.mirrored_pose(&pose));
+    for (bone, head) in project.skeleton.iter().zip(&mirrored) {
+        let other = match bone.name.split_once('_') {
+            Some((stem, "L")) => format!("{stem}_R"),
+            Some((stem, _)) => format!("{stem}_L"),
+            None => bone.name.clone(),
+        };
+        let index = project.skeleton.iter().position(|b| b.name == other);
+        let [x, y, z] = posed[index.unwrap()];
+        close(*head, [-x, y, z]);
+    }
+}
+
+#[test]
+fn a_bone_without_a_counterpart_mirrors_onto_itself() {
+    let mut editor = humanoid();
+    apply(
+        &mut editor,
+        json!([
+            {"type": "delete_bone", "name": "Hand_R"},
+            key(0.0, "linear", &[("Hand_L", 10.0)]),
+            mirror(0.0, None),
+        ]),
+    );
+    check(&editor, "Hand_L", &[(0.0, 10.0)]);
+}

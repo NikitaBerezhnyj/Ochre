@@ -244,6 +244,14 @@ pub enum Command {
     },
     /// Removes the keyframe at `time`.
     DeleteKeyframe { clip: String, time: f32 },
+    /// Writes the keyframe at `time` mirrored, with `_L` and `_R` bones swapped, to
+    /// `new_time`, replacing a keyframe there; leave out `new_time` to mirror it in place.
+    /// For the second step of a walk, mirror the first half a length later.
+    MirrorKeyframe {
+        clip: String,
+        time: f32,
+        new_time: Option<f32>,
+    },
 }
 
 fn default_scale() -> [f32; 3] {
@@ -515,6 +523,19 @@ impl Command {
             } => clips::move_keyframe(clip(project, &name)?, time, new_time)?,
             Self::DeleteKeyframe { clip: name, time } => {
                 clips::delete_keyframe(clip(project, &name)?, time)?;
+            }
+            Self::MirrorKeyframe {
+                clip: name,
+                time,
+                new_time,
+            } => {
+                let source = clips::keyframe(clip(project, &name)?, time)?.clone();
+                let key = Keyframe {
+                    time: new_time.unwrap_or(source.time),
+                    easing: source.easing,
+                    pose: project.mirrored_pose(&source.pose),
+                };
+                clips::set_keyframe(clip(project, &name)?, key);
             }
         }
         Ok(())
