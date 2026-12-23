@@ -97,18 +97,23 @@ pub struct Keyframe {
     pub pose: Pose,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+/// How a pose changes on the way from one keyframe to the next.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Easing {
+    #[default]
     Linear,
     EaseInOut,
     Step,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// How one bone is turned and moved away from rest.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
 pub struct BonePose {
+    /// Degrees about the parent's X, then Y, then Z.
     pub rotation: [f32; 3],
+    /// Metres along the parent's axes.
     pub translation: [f32; 3],
 }
 
@@ -216,8 +221,26 @@ impl Project {
         for clip in &self.clips {
             let what = format!("clip '{}'", clip.name);
             finite(&what, [&clip.length])?;
+            if clip.length <= 0.0 {
+                return Err(Error::new(format!(
+                    "{what}: the length must be more than 0"
+                )));
+            }
+            let mut previous = None;
             for key in &clip.keyframes {
                 finite(&what, [&key.time])?;
+                if !(0.0..=clip.length).contains(&key.time) {
+                    return Err(Error::new(format!(
+                        "{what}: the keyframe at {} s is outside its length of {} s",
+                        key.time, clip.length
+                    )));
+                }
+                if previous.is_some_and(|time| time >= key.time) {
+                    return Err(Error::new(format!(
+                        "{what}: keyframes must be in order of time, each at its own"
+                    )));
+                }
+                previous = Some(key.time);
                 for (bone, pose) in &key.pose {
                     if !bones.contains(bone.as_str()) {
                         return Err(missing(&what, "bone", bone));

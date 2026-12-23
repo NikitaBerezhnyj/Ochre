@@ -1,3 +1,4 @@
+mod clips;
 mod command;
 mod editor;
 mod eval;

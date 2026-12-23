@@ -1,13 +1,17 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::clips;
 use crate::mesh_ops;
 use crate::model::unknown;
 use crate::shapes::{self, Mesh};
 use crate::skeleton;
-use crate::{Bone, Error, Face, Faces, Material, Part, Preset, Project, Transform};
+use crate::{
+    Bone, Clip, Easing, Error, Face, Faces, Keyframe, Material, Part, Pose, Preset, Project,
+    Transform,
+};
 
-/// One change to a project. Materials, parts and bones are referred to by name.
+/// One change to a project. Materials, parts, bones and clips are referred to by name.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
@@ -202,6 +206,44 @@ pub enum Command {
     /// A whole skeleton for a character standing on the floor, facing +Z, `height` metres
     /// tall from the floor to the top of its head. Only for a project without bones.
     AddSkeleton { preset: Preset, height: f32 },
+    /// A named movement such as walk, `length` seconds long, without keyframes yet. A
+    /// looping clip goes on from its last keyframe to its first.
+    AddClip {
+        name: String,
+        length: f32,
+        #[serde(default, rename = "loop")]
+        looping: bool,
+    },
+    /// Changes only the given properties. No keyframe may be left beyond the length.
+    SetClip {
+        name: String,
+        length: Option<f32>,
+        #[serde(rename = "loop")]
+        looping: Option<bool>,
+    },
+    /// Gives a clip a new name.
+    RenameClip { name: String, new_name: String },
+    /// Removes a clip.
+    DeleteClip { name: String },
+    /// The pose at `time` seconds, by bone name. Replaces a keyframe already there.
+    /// Bones left out are not keyed here: they move between their other keyframes, or
+    /// stay at rest if the clip never keys them.
+    SetKeyframe {
+        clip: String,
+        time: f32,
+        /// How the pose changes from this keyframe to the next.
+        #[serde(default)]
+        easing: Easing,
+        pose: Pose,
+    },
+    /// Moves a keyframe to another time.
+    MoveKeyframe {
+        clip: String,
+        time: f32,
+        new_time: f32,
+    },
+    /// Removes the keyframe at `time`.
+    DeleteKeyframe { clip: String, time: f32 },
 }
 
 fn default_scale() -> [f32; 3] {
@@ -430,6 +472,50 @@ impl Command {
             Self::AddSkeleton { preset, height } => {
                 skeleton::add_preset(project, preset, height)?;
             }
+            Self::AddClip {
+                name,
+                length,
+                looping,
+            } => project.clips.push(Clip {
+                name,
+                length,
+                looping,
+                keyframes: Vec::new(),
+            }),
+            Self::SetClip {
+                name,
+                length,
+                looping,
+            } => {
+                let clip = clip(project, &name)?;
+                clip.length = length.unwrap_or(clip.length);
+                clip.looping = looping.unwrap_or(clip.looping);
+            }
+            Self::RenameClip { name, new_name } => clip(project, &name)?.name = new_name,
+            Self::DeleteClip { name } => {
+                clip(project, &name)?;
+                project.clips.retain(|c| c.name != name);
+            }
+            Self::SetKeyframe {
+                clip: name,
+                time,
+                easing,
+                pose,
+            } => {
+                for posed in pose.keys() {
+                    bone(project, posed)?;
+                }
+                let key = Keyframe { time, easing, pose };
+                clips::set_keyframe(clip(project, &name)?, key);
+            }
+            Self::MoveKeyframe {
+                clip: name,
+                time,
+                new_time,
+            } => clips::move_keyframe(clip(project, &name)?, time, new_time)?,
+            Self::DeleteKeyframe { clip: name, time } => {
+                clips::delete_keyframe(clip(project, &name)?, time)?;
+            }
         }
         Ok(())
     }
@@ -479,6 +565,13 @@ fn bone<'a>(project: &'a mut Project, name: &str) -> Result<&'a mut Bone, Error>
             name,
             project.skeleton.iter().map(|b| &b.name),
         )),
+    }
+}
+
+fn clip<'a>(project: &'a mut Project, name: &str) -> Result<&'a mut Clip, Error> {
+    match project.clips.iter().position(|c| c.name == name) {
+        Some(index) => Ok(&mut project.clips[index]),
+        None => Err(unknown("clip", name, project.clips.iter().map(|c| &c.name))),
     }
 }
 
