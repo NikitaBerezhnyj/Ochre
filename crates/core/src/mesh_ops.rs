@@ -519,7 +519,7 @@ fn length(a: Vector) -> f32 {
 }
 
 /// Zero stays zero.
-fn unit(a: Vector) -> Vector {
+pub(crate) fn unit(a: Vector) -> Vector {
     let length = length(a);
     if length > 0.0 {
         a.map(|c| c / length)
