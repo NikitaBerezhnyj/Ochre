@@ -1,0 +1,281 @@
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::Error;
+
+const VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Project {
+    pub version: u32,
+    pub materials: Vec<Material>,
+    pub parts: Vec<Part>,
+    pub skeleton: Vec<Bone>,
+    pub clips: Vec<Clip>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Material {
+    pub name: String,
+    /// sRGB, each channel from 0 to 1.
+    pub color: [f32; 3],
+    pub roughness: f32,
+    pub metallic: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Part {
+    pub name: String,
+    pub material: String,
+    pub bone: Option<String>,
+    pub transform: Transform,
+    pub vertices: Vec<[f32; 3]>,
+    pub faces: Vec<Face>,
+    /// Ids of deleted faces are never given out again.
+    pub next_face_id: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Face {
+    pub id: u32,
+    /// Indices into the part's vertices, counter-clockwise seen from outside.
+    pub vertices: Vec<usize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Transform {
+    pub position: [f32; 3],
+    /// Degrees about X, then Y, then Z.
+    pub rotation: [f32; 3],
+    pub scale: [f32; 3],
+}
+
+impl Default for Transform {
+    fn default() -> Self {
+        Self {
+            position: [0.0; 3],
+            rotation: [0.0; 3],
+            scale: [1.0; 3],
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bone {
+    pub name: String,
+    pub parent: Option<String>,
+    pub head: [f32; 3],
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Clip {
+    pub name: String,
+    /// Seconds.
+    pub length: f32,
+    #[serde(rename = "loop")]
+    pub looping: bool,
+    pub keyframes: Vec<Keyframe>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Keyframe {
+    pub time: f32,
+    pub easing: Easing,
+    /// Keyed by bone name; bones left out are not keyed.
+    pub pose: BTreeMap<String, BonePose>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Easing {
+    Linear,
+    EaseInOut,
+    Step,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BonePose {
+    pub rotation: [f32; 3],
+    pub translation: [f32; 3],
+}
+
+impl Default for Project {
+    fn default() -> Self {
+        Self {
+            version: VERSION,
+            materials: Vec::new(),
+            parts: Vec::new(),
+            skeleton: Vec::new(),
+            clips: Vec::new(),
+        }
+    }
+}
+
+impl Project {
+    pub fn from_json(json: &str) -> Result<Self, Error> {
+        let project: Self = serde_json::from_str(json)
+            .map_err(|e| Error::new(format!("not a valid project: {e}")))?;
+        project.validate()?;
+        Ok(project)
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).expect("a project has only string keys")
+    }
+
+    pub fn load(path: &Path) -> Result<Self, Error> {
+        let json = std::fs::read_to_string(path)
+            .map_err(|e| Error::new(format!("cannot read {}: {e}", path.display())))?;
+        Self::from_json(&json).map_err(|e| Error::new(format!("{}: {e}", path.display())))
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), Error> {
+        std::fs::write(path, self.to_json())
+            .map_err(|e| Error::new(format!("cannot write {}: {e}", path.display())))
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), Error> {
+        if self.version != VERSION {
+            return Err(Error::new(format!(
+                "project version {} is not supported, this Ochre reads version {VERSION}",
+                self.version
+            )));
+        }
+        let materials = unique_names("material", self.materials.iter().map(|m| &m.name))?;
+        unique_names("part", self.parts.iter().map(|p| &p.name))?;
+        let bones = unique_names("bone", self.skeleton.iter().map(|b| &b.name))?;
+        unique_names("clip", self.clips.iter().map(|c| &c.name))?;
+
+        for m in &self.materials {
+            let values = [m.color[0], m.color[1], m.color[2], m.roughness, m.metallic];
+            if !values.iter().all(|v| (0.0..=1.0).contains(v)) {
+                return Err(Error::new(format!(
+                    "material '{}': color, roughness and metallic must be from 0 to 1",
+                    m.name
+                )));
+            }
+        }
+
+        for part in &self.parts {
+            let what = format!("part '{}'", part.name);
+            if !materials.contains(part.material.as_str()) {
+                return Err(missing(&what, "material", &part.material));
+            }
+            if let Some(bone) = &part.bone
+                && !bones.contains(bone.as_str())
+            {
+                return Err(missing(&what, "bone", bone));
+            }
+            let t = &part.transform;
+            finite(&what, [t.position, t.rotation, t.scale].iter().flatten())?;
+            finite(&what, part.vertices.iter().flatten())?;
+            validate_faces(part)?;
+        }
+
+        for bone in &self.skeleton {
+            let what = format!("bone '{}'", bone.name);
+            finite(&what, &bone.head)?;
+            let mut parent = bone.parent.as_ref();
+            // A chain longer than the skeleton can only be a loop.
+            for _ in 0..self.skeleton.len() {
+                let Some(name) = parent else { break };
+                parent = self
+                    .skeleton
+                    .iter()
+                    .find(|b| &b.name == name)
+                    .ok_or_else(|| missing(&what, "parent bone", name))?
+                    .parent
+                    .as_ref();
+            }
+            if parent.is_some() {
+                return Err(Error::new(format!("{what}: its parents form a loop")));
+            }
+        }
+
+        for clip in &self.clips {
+            let what = format!("clip '{}'", clip.name);
+            finite(&what, [&clip.length])?;
+            for key in &clip.keyframes {
+                finite(&what, [&key.time])?;
+                for (bone, pose) in &key.pose {
+                    if !bones.contains(bone.as_str()) {
+                        return Err(missing(&what, "bone", bone));
+                    }
+                    finite(&what, pose.rotation.iter().chain(&pose.translation))?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn validate_faces(part: &Part) -> Result<(), Error> {
+    let mut ids = HashSet::new();
+    for face in &part.faces {
+        let fail = |problem: &str| {
+            Err(Error::new(format!(
+                "part '{}', face {}: {problem}",
+                part.name, face.id
+            )))
+        };
+        if !ids.insert(face.id) {
+            return fail("the id is used twice");
+        }
+        if face.id >= part.next_face_id {
+            return fail("the id is not below next_face_id");
+        }
+        if face.vertices.len() < 3 {
+            return fail("needs at least 3 vertices");
+        }
+        if face.vertices.iter().any(|&v| v >= part.vertices.len()) {
+            return fail("refers to a vertex that does not exist");
+        }
+        if face.vertices.iter().collect::<HashSet<_>>().len() != face.vertices.len() {
+            return fail("uses a vertex twice");
+        }
+    }
+    Ok(())
+}
+
+fn unique_names<'a>(
+    kind: &str,
+    names: impl Iterator<Item = &'a String>,
+) -> Result<HashSet<&'a str>, Error> {
+    let mut seen = HashSet::new();
+    for name in names {
+        if name.trim().is_empty() {
+            return Err(Error::new(format!("a {kind} name cannot be empty")));
+        }
+        if !seen.insert(name.as_str()) {
+            return Err(Error::new(format!(
+                "there is already a {kind} named '{name}', choose another name"
+            )));
+        }
+    }
+    Ok(seen)
+}
+
+fn finite<'a>(what: &str, values: impl IntoIterator<Item = &'a f32>) -> Result<(), Error> {
+    if values.into_iter().all(|v| v.is_finite()) {
+        Ok(())
+    } else {
+        Err(Error::new(format!("{what}: numbers must be finite")))
+    }
+}
+
+fn missing(what: &str, kind: &str, name: &str) -> Error {
+    Error::new(format!(
+        "{what} refers to {kind} '{name}', which does not exist"
+    ))
+}
