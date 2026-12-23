@@ -6,7 +6,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use ochre_core::{Command, Editor, Error, Project};
-use ochre_render::View;
+use ochre_render::{Image, View};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::schemars::{self, JsonSchema};
@@ -74,6 +74,19 @@ struct RenderArgs {
     /// Draw the skeleton over the model.
     #[serde(default)]
     bones: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct RenderClipArgs {
+    /// Name of the clip.
+    clip: String,
+    /// front, back, left, right, top or three-quarter, which is used if left out. A walk is
+    /// seen best from left or right.
+    view: Option<String>,
+    /// How many evenly spaced frames, 8 if left out.
+    frames: Option<u32>,
+    /// Side of one frame in pixels, 256 if left out.
+    size: Option<u32>,
 }
 
 #[tool_router]
@@ -148,11 +161,31 @@ impl Server {
             .collect::<Result<Vec<View>, _>>()
             .map_err(text)?;
         let image = crate::draw(&project, views, size, labels.as_deref(), bones).map_err(text)?;
-        let png = STANDARD.encode(image.to_png());
-        Ok(CallToolResult::success(vec![ContentBlock::image(
-            png,
-            "image/png",
-        )]))
+        Ok(CallToolResult::success(vec![picture(&image)]))
+    }
+
+    #[tool(
+        description = "Draw a clip of the open project as a contact sheet: frames read row by \
+        row, all framed alike so that movement shows. Returns the picture and the time of each \
+        frame."
+    )]
+    fn render_clip(
+        &self,
+        Parameters(RenderClipArgs {
+            clip,
+            view,
+            frames,
+            size,
+        }): Parameters<RenderClipArgs>,
+    ) -> Result<CallToolResult, String> {
+        let file = self.file();
+        let project = Project::load(opened(&file)?).map_err(text)?;
+        let view = view.map(|name| name.parse()).transpose().map_err(text)?;
+        let (image, times) = crate::sheet(&project, &clip, view, frames, size).map_err(text)?;
+        Ok(CallToolResult::success(vec![
+            picture(&image),
+            ContentBlock::text(crate::frame_times(&times)),
+        ]))
     }
 
     fn file(&self) -> MutexGuard<'_, Option<PathBuf>> {
@@ -182,9 +215,13 @@ it forward. Render with bones to see the joints.
 
 Then add a clip (add_clip) and pose it with set_keyframe; a keyframe lists only the bones it \
 poses. mirror_keyframe swaps left and right, which gives the second step of a walk. inspect lists \
-the keyframes."
+the keyframes. Look at the movement with render_clip."
 )]
 impl ServerHandler for Server {}
+
+fn picture(image: &Image) -> ContentBlock {
+    ContentBlock::image(STANDARD.encode(image.to_png()), "image/png")
+}
 
 fn opened(file: &Option<PathBuf>) -> Result<&Path, String> {
     file.as_deref()

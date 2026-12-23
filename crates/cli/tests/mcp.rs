@@ -151,6 +151,17 @@ fn creates_changes_inspects_and_renders_a_model() {
     assert_eq!(summary["clips"][0]["keyframes"][0]["easing"], "linear");
     let result = server.call("render", json!({"views": ["front"], "bones": true}));
     assert_eq!(result["content"][0]["type"], "image", "{result}");
+    let result = server.call(
+        "render_clip",
+        json!({"clip": "bow", "view": "left", "frames": 4}),
+    );
+    assert_eq!(result["content"][0]["type"], "image", "{result}");
+    assert_eq!(
+        result["content"][1]["text"],
+        "frames at 0, 0.25, 0.5, 0.75 s"
+    );
+    let error = server.fails("render_clip", json!({"clip": "run"}));
+    assert!(error.contains("bow"), "{error}");
 
     let opened = server.ok("open_project", json!({"path": dir.join("m.ochre")}));
     assert!(opened.starts_with("opened "), "{opened}");
@@ -205,7 +216,10 @@ fn describes_itself_well_enough_to_need_no_documentation() {
     let tools = listed["tools"].as_array().unwrap();
     let mut names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort_unstable();
-    assert_eq!(names, ["apply", "inspect", "open_project", "render"]);
+    assert_eq!(
+        names,
+        ["apply", "inspect", "open_project", "render", "render_clip"]
+    );
 
     let schema = &tools.iter().find(|t| t["name"] == "apply").unwrap()["inputSchema"];
     let items = &schema["properties"]["commands"]["items"];
