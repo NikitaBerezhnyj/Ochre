@@ -2,7 +2,18 @@
 
 A very simple 3D editor for low-poly game models and their animations, meant for people who know nothing about 3D and for AI clients working through MCP and a CLI.
 
-Early development: the project skeleton builds, but there are no editing features yet. The plan is in [docs/TODO.md](docs/TODO.md).
+Early development: models can be built and rendered through the command line and MCP; the window, animation and export are not there yet. The plan is in [docs/TODO.md](docs/TODO.md).
+
+## Use it from an AI
+
+Build the `ochre` binary and register it with Claude Code, giving its full path:
+
+```sh
+cargo build --release -p ochre-cli
+claude mcp add ochre -- C:\path\to\Ochre\target\release\ochre.exe mcp
+```
+
+Then ask for a model and say where to save the `.ochre` file.
 
 ## Build
 
