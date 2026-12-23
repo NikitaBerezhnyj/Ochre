@@ -177,6 +177,13 @@ pub enum Command {
         faces: Faces,
         distance: f32,
     },
+    /// Makes a smaller copy inside each face, `amount` from its edges, and fills the
+    /// ring between them with new faces. The smaller face keeps the id.
+    InsetFaces {
+        name: String,
+        faces: Faces,
+        amount: f32,
+    },
 }
 
 fn default_scale() -> [f32; 3] {
@@ -364,6 +371,11 @@ impl Command {
                 faces,
                 distance,
             } => mesh_ops::extrude_faces(part(project, &name)?, &faces, distance)?,
+            Self::InsetFaces {
+                name,
+                faces,
+                amount,
+            } => mesh_ops::inset_faces(part(project, &name)?, &faces, amount)?,
         }
         Ok(())
     }

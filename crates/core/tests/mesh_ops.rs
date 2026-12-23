@@ -306,3 +306,65 @@ fn impossible_extrusions_are_refused() {
         refused(&mut editor, value, expected);
     }
 }
+
+#[test]
+fn inset_makes_a_smaller_face_and_a_ring_around_it() {
+    let mut editor = cube();
+    let before = editor.project().parts[0].clone();
+    let part = apply(
+        &mut editor,
+        json!({"type": "inset_faces", "faces": "+y", "amount": 0.25}),
+    );
+    assert_eq!((part.vertices.len(), part.faces.len()), (12, 10));
+    assert_face(
+        &part,
+        2,
+        &[
+            [-0.75, 1., -0.75],
+            [-0.75, 1., 0.75],
+            [0.75, 1., 0.75],
+            [0.75, 1., -0.75],
+        ],
+    );
+    assert_face(
+        &part,
+        6,
+        &[
+            [-1., 1., -1.],
+            [-1., 1., 1.],
+            [-0.75, 1., 0.75],
+            [-0.75, 1., -0.75],
+        ],
+    );
+    assert_untouched(&before, &part, &[0, 1, 3, 4, 5]);
+    assert_closed(&part, 8.0);
+}
+
+#[test]
+fn inset_keeps_the_same_distance_from_slanted_sides() {
+    let triangle = json!({
+        "vertices": [[0, 0, 0], [4, 0, 0], [0, 3, 0]], "faces": [[0, 1, 2]]
+    });
+    let mut editor = editor_with("add_part", triangle);
+    let part = apply(
+        &mut editor,
+        json!({"type": "inset_faces", "faces": "+z", "amount": 0.5}),
+    );
+    // A 3-4-5 triangle has an inner circle of radius 1, so this halves it.
+    assert_face(&part, 0, &[[0.5, 0.5, 0.], [2.5, 0.5, 0.], [0.5, 2.0, 0.]]);
+}
+
+#[test]
+fn impossible_insets_are_refused() {
+    let mut editor = cube();
+    for (amount, expected) in [(0.0, "more than 0"), (1.0, "too much"), (5.0, "too much")] {
+        let value = json!({"type": "inset_faces", "faces": [2], "amount": amount});
+        refused(&mut editor, value, expected);
+    }
+    let arrow = json!({
+        "vertices": [[0, 0, 0], [2, 1, 0], [0, 2, 0], [1, 1, 0]], "faces": [[0, 1, 2, 3]]
+    });
+    let mut editor = editor_with("add_part", arrow);
+    let value = json!({"type": "inset_faces", "faces": [0], "amount": 0.1});
+    refused(&mut editor, value, "convex");
+}

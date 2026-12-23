@@ -167,6 +167,62 @@ pub(crate) fn extrude_faces(part: &mut Part, faces: &Faces, distance: f32) -> Re
     Ok(())
 }
 
+pub(crate) fn inset_faces(part: &mut Part, faces: &Faces, amount: f32) -> Result<(), Error> {
+    check_amount(amount)?;
+    for i in select(part, faces)? {
+        let inner = inset_polygon(&points(part, &part.faces[i].vertices), amount)
+            .map_err(|e| Error::new(format!("face {}: {e}", part.faces[i].id)))?;
+        let first = part.vertices.len();
+        let count = inner.len();
+        part.vertices.extend(inner);
+        let outer = std::mem::replace(
+            &mut part.faces[i].vertices,
+            (first..first + count).collect(),
+        );
+        for j in 0..count {
+            let k = (j + 1) % count;
+            push_face(part, vec![outer[j], outer[k], first + k, first + j]);
+        }
+    }
+    Ok(())
+}
+
+fn check_amount(amount: f32) -> Result<(), Error> {
+    if amount > 0.0 && amount.is_finite() {
+        Ok(())
+    } else {
+        Err(Error::new("the amount must be more than 0"))
+    }
+}
+
+/// Moves every side of a convex polygon `amount` towards its inside.
+fn inset_polygon(points: &[Vector], amount: f32) -> Result<Vec<Vector>, Error> {
+    let n = points.len();
+    let up = unit(normal(points));
+    let side = |i: usize| unit(sub(points[(i + 1) % n], points[i]));
+    let mut inner = Vec::with_capacity(n);
+    for i in 0..n {
+        let (before, after) = (side((i + n - 1) % n), side(i));
+        if dot(cross(before, after), up) < -1e-3 {
+            return Err(Error::new("only convex faces can be inset"));
+        }
+        // Both point from a side towards the inside of the face.
+        let (a, b) = (cross(up, before), cross(up, after));
+        let spread = 1.0 + dot(a, b);
+        if spread < 1e-6 {
+            return Err(Error::new("the face is too thin to inset"));
+        }
+        inner.push(add(points[i], add(a, b).map(|c| c * amount / spread)));
+    }
+    let collapses = (0..n).any(|i| dot(sub(inner[(i + 1) % n], inner[i]), side(i)) <= 1e-6);
+    if collapses {
+        return Err(Error::new(format!(
+            "{amount} is too much, the smaller face would vanish"
+        )));
+    }
+    Ok(inner)
+}
+
 /// Splits faces into groups connected by shared edges.
 fn regions(part: &Part, mut left: Vec<usize>) -> Vec<Vec<usize>> {
     let mut regions = Vec::new();
@@ -296,6 +352,21 @@ fn mean(points: &[Vector]) -> Vector {
 
 fn add(a: Vector, b: Vector) -> Vector {
     std::array::from_fn(|i| a[i] + b[i])
+}
+
+fn sub(a: Vector, b: Vector) -> Vector {
+    std::array::from_fn(|i| a[i] - b[i])
+}
+
+fn dot(a: Vector, b: Vector) -> f32 {
+    a.iter().zip(b).map(|(a, b)| a * b).sum()
+}
+
+fn cross(a: Vector, b: Vector) -> Vector {
+    std::array::from_fn(|i| {
+        let (j, k) = ((i + 1) % 3, (i + 2) % 3);
+        a[j] * b[k] - a[k] * b[j]
+    })
 }
 
 fn length(a: Vector) -> f32 {
