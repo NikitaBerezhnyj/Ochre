@@ -7,3 +7,4 @@ Facts for later sessions that the code does not show.
 - `fbxcel` 0.9 (feature `writer`) writes binary FBX at a low level.
 - Mesh commands work in the part's own axes and units, `+y` and friends included, so normals reported to an AI should be in the same axes. Face ids are stable, vertex indices are not: extrude, delete and bevel renumber them.
 - Bevel accepts convex parts with several faces in one plane (an extruded or inset box). Where such a seam runs into a real corner at a slant, the cut there is slightly tilted; this was accepted.
+- Working-copy files can have CRLF endings, so scripted multi-line replacements that expect `\n` silently match nothing.

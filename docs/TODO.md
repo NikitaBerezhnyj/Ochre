@@ -26,7 +26,7 @@
 
 ## feat: AI access
 
-- [ ] feat: render a project to images
+- [x] feat: render a project to images
   - Do: `ochre-render`: CPU rasteriser with depth buffer, flat shading by material colour, floor grid, the views in docs/SPEC.md framed automatically, several views tiled into one PNG, optional face id labels (a tiny built-in digit font is enough).
   - Done when: tests confirm that a known model covers the expected pixels in each view and that nearer faces hide farther ones. Look at a sample PNG yourself.
   - Check: `cargo test -p ochre-render --test render`
