@@ -23,6 +23,7 @@ pub enum Command {
     /// Changes only the given properties.
     SetMaterial {
         name: String,
+        /// sRGB, each channel from 0 to 1.
         color: Option<[f32; 3]>,
         roughness: Option<f32>,
         metallic: Option<f32>,

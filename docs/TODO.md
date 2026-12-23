@@ -36,7 +36,7 @@
   - Done when: a model can be created, changed, inspected and rendered from the command line.
   - Check: `cargo test -p ochre-cli --test cli`
 
-- [ ] feat: add the MCP server
+- [x] feat: add the MCP server
   - Do: `ochre mcp` over stdio with `rmcp`: the tools in docs/SPEC.md except clip rendering and export, which later tasks add. The apply tool's schema documents every command (derive it, so new commands appear by themselves). Renders return image content. State the axis conventions in the server instructions. Add to `README.md` how to register it with `claude mcp add`.
   - Done when: a test drives the server over stdio: create, apply, inspect, render.
   - Check: `cargo test -p ochre-cli --test mcp`
