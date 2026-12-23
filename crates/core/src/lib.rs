@@ -1,5 +1,9 @@
+mod command;
+mod editor;
 mod model;
 
+pub use command::Command;
+pub use editor::Editor;
 pub use model::{Bone, BonePose, Clip, Easing, Face, Keyframe, Material, Part, Project, Transform};
 
 /// A message saying what was wrong, meant to be shown to a person or an AI.
