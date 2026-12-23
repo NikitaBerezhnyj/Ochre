@@ -2,10 +2,10 @@
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { open, save } from "@tauri-apps/plugin-dialog";
-  import type { Command, Document, Part } from "../lib/document";
+  import type { Command, Document, Part, Vector } from "../lib/document";
   import Inspector from "../lib/Inspector.svelte";
   import { addShape, duplicatePart, shapes } from "../lib/parts";
-  import { createViewport } from "../lib/viewport";
+  import { createViewport, type Tool } from "../lib/viewport";
 
   let current = $state.raw<Document>({
     path: null,
@@ -17,6 +17,9 @@
     bones: [],
   });
   let selected = $state<string | null>(null);
+  let tool = $state<Tool>("move");
+  /** Chosen faces of the selected part, for pulling out. */
+  let faces = $state.raw<number[]>([]);
   let notice = $state<{ text: string; failed: boolean } | null>(null);
   let busy = false;
   let stage: HTMLElement;
@@ -25,25 +28,40 @@
   const part = $derived(current.parts.find((p) => p.name === selected));
   const drawable = $derived(current.parts.some((p) => p.positions.length > 0));
   const title = $derived(current.path ? fileName(current.path) : "Untitled");
+  const tools: { tool: Tool; label: string; tip: string; hint: string }[] = [
+    { tool: "move", label: "Move", tip: "Move the selected part (1)", hint: "Drag an arrow to move it." },
+    { tool: "turn", label: "Turn", tip: "Turn the selected part (2)", hint: "Drag a ring to turn it." },
+    { tool: "size", label: "Size", tip: "Stretch or shrink the selected part (3)", hint: "Drag a handle to resize it; the middle one keeps its proportions." },
+    { tool: "pull", label: "Pull out", tip: "Pull faces out, or push them in (extrude) (4)", hint: "" },
+  ];
   const hint = $derived(
     !current.parts.length
       ? "Add a shape on the left, or open a project with Ctrl+O."
-      : part
-        ? `“${part.name}” is selected. Press Esc or click empty space to let it go.`
-        : "Click a part to select it. Drag to turn the view, right-drag to move it, scroll to zoom.",
+      : tool === "pull"
+        ? faces.length
+          ? "Drag a highlighted face to pull it out or push it in. Shift-click adds more faces."
+          : "Click a face of a part to choose it."
+        : part
+          ? `“${part.name}” is selected. ${tools.find((t) => t.tool === tool)!.hint}`
+          : "Click a part to select it. Drag to turn the view, right-drag to move it, scroll to zoom.",
   );
 
   const projects = [{ name: "Ochre project", extensions: ["ochre"] }];
 
   $effect(() => viewport?.show(current.parts));
-  $effect(() => {
-    // Showing new meshes drops the old outline.
-    void current;
-    viewport?.select(selected);
-  });
+  $effect(() => viewport?.select(part, tool === "pull" ? faces : [], tool));
 
   onMount(() => {
-    const created = createViewport(stage, choose);
+    const created = createViewport(stage, {
+      pick: choose,
+      pullAxis,
+      preview,
+      commit: (commands) => {
+        if (commands) return void change(commands);
+        previewEnded();
+        viewport?.restore(current.parts);
+      },
+    });
     viewport = created;
     run(async () => load(await invoke<Document>("view")));
     return () => created.dispose();
@@ -53,19 +71,34 @@
     return path.split(/[\\/]/).pop()!;
   }
 
-  function choose(name: string | null) {
+  function choose(name: string | null, face: number | null = null, add = false) {
+    if (tool !== "pull" || face === null) faces = [];
+    else if (name !== selected || !add) faces = [face];
+    else faces = faces.includes(face) ? faces.filter((f) => f !== face) : [...faces, face];
     selected = name;
     notice = null;
   }
 
+  async function pullAxis(part: string, faces: number[], face: number) {
+    try {
+      return await invoke<Vector>("pull_axis", { part, faces, face });
+    } catch (error) {
+      notice = { text: String(error), failed: true };
+      return null;
+    }
+  }
+
   function update(next: Document) {
     current = next;
-    if (!next.parts.some((p) => p.name === selected)) selected = null;
+    const kept = next.parts.find((p) => p.name === selected);
+    if (!kept) selected = null;
+    faces = faces.filter((face) => kept?.faces.includes(face));
   }
 
   /** For a different project, which is looked at afresh. */
   function load(next: Document) {
     selected = null;
+    faces = [];
     update(next);
     viewport?.show(next.parts);
     viewport?.frame();
@@ -128,7 +161,7 @@
       then?.();
       update(next);
     } catch (error) {
-      viewport?.show(current.parts);
+      viewport?.restore(current.parts);
       notice = { text: String(error), failed: true };
     }
   }
@@ -185,11 +218,24 @@
   }
 
   function hotkey(event: KeyboardEvent) {
+    // Nothing else may change the project under a drag.
+    if (viewport?.dragging()) {
+      event.preventDefault();
+      if (event.code === "Escape") viewport.cancel();
+      return;
+    }
     // A text field keeps its own Delete, Esc and undo.
     const typing = event.target instanceof HTMLInputElement && event.target.type !== "color";
     if (typing && !["KeyS", "KeyO", "KeyN"].includes(event.code)) return;
-    if (event.code === "Escape") return choose(null);
-    if (event.code === "Delete") return remove();
+    if (event.code === "Escape") {
+      if (faces.length) faces = [];
+      else choose(null);
+      return;
+    }
+    // With faces chosen, Delete would be expected to remove those, not the part.
+    if (event.code === "Delete") return void (faces.length || remove());
+    const picked = tools[["Digit1", "Digit2", "Digit3", "Digit4"].indexOf(event.code)];
+    if (picked && !event.ctrlKey) return void (tool = picked.tool);
     if (!event.ctrlKey || event.altKey) return;
     // `code` names the physical key, so these work in any keyboard language.
     const action = {
@@ -262,6 +308,11 @@
   </nav>
 
   <main class="card" bind:this={stage}>
+    <div class="tools" role="toolbar" aria-label="Tools">
+      {#each tools as t (t.tool)}
+        <button title={t.tip} aria-pressed={tool === t.tool} onclick={() => (tool = t.tool)}>{t.label}</button>
+      {/each}
+    </div>
     {#if !current.parts.length}
       <p class="empty">Add a shape, or ask your AI to make one</p>
     {/if}
@@ -423,6 +474,16 @@
     text-align: left;
   }
 
+  .tools {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    z-index: 1;
+    display: flex;
+    gap: 4px;
+  }
+
+  .tools button[aria-pressed="true"],
   .part[aria-pressed="true"],
   .part[aria-pressed="true"]:hover {
     background: var(--high);
