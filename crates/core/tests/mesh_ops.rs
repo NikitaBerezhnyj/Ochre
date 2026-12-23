@@ -504,11 +504,28 @@ fn only_closed_convex_parts_can_be_beveled() {
         json!({"type": "transform_vertices", "vertices": [7], "translation": [0.5, 0.5, 0.5]}),
     );
     refused(&mut bent, bevel(0.1), "not flat");
+}
 
+#[test]
+fn faces_in_one_plane_do_not_stop_a_bevel() {
+    let bevel = json!({"type": "bevel_part", "amount": 0.05});
+
+    let mut extruded = cube();
+    apply(
+        &mut extruded,
+        json!({"type": "extrude_faces", "faces": "+y", "distance": 1}),
+    );
+    let mut tall = editor_with("add_box", json!({"size": [2, 3, 2]}));
+    let whole = closed_volume(&apply(&mut tall, bevel.clone()));
+    assert_closed(&apply(&mut extruded, bevel.clone()), whole);
+
+    // The inset's diagonal seams run into the corners and tilt their cuts a little.
     let mut ringed = cube();
     apply(
         &mut ringed,
         json!({"type": "inset_faces", "faces": [2], "amount": 0.25}),
     );
-    refused(&mut ringed, bevel(0.1), "one plane");
+    let whole = closed_volume(&apply(&mut cube(), bevel.clone()));
+    let cut = closed_volume(&apply(&mut ringed, bevel));
+    assert!((cut - whole).abs() < 1e-3, "{cut}, not about {whole}");
 }

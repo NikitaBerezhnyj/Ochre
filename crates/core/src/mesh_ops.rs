@@ -297,8 +297,7 @@ pub(crate) fn bevel(part: &mut Part, amount: f32) -> Result<(), Error> {
     Ok(())
 }
 
-/// Returns the face of each directed edge if the part is closed, convex and has a
-/// corner at every edge.
+/// Returns the face of each directed edge if the part is closed and convex.
 fn check_bevellable(part: &Part) -> Result<HashMap<(usize, usize), usize>, Error> {
     let refuse = |problem: &str| {
         Err(Error::new(format!(
@@ -348,16 +347,6 @@ fn check_bevellable(part: &Part) -> Result<HashMap<(usize, usize), usize>, Error
         }
         if used.iter().any(|&p| height(f, p) > tolerance) {
             return refuse("is not convex");
-        }
-    }
-    for (&(a, b), &f) in &sides {
-        let other = &part.faces[sides[&(b, a)]];
-        if other
-            .vertices
-            .iter()
-            .all(|&v| height(f, part.vertices[v]).abs() <= tolerance)
-        {
-            return refuse("has neighbouring faces in one plane, with no edge to cut");
         }
     }
     Ok(sides)
