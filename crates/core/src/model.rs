@@ -73,6 +73,7 @@ impl Default for Transform {
 pub struct Bone {
     pub name: String,
     pub parent: Option<String>,
+    /// Where the joint is in model space at rest, not relative to the parent.
     pub head: [f32; 3],
 }
 

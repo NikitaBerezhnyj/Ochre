@@ -4,6 +4,7 @@ mod eval;
 mod mesh_ops;
 mod model;
 mod shapes;
+mod skeleton;
 
 pub use command::Command;
 pub use editor::Editor;

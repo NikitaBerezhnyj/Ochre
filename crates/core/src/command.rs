@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 use crate::mesh_ops;
 use crate::model::unknown;
 use crate::shapes::{self, Mesh};
-use crate::{Error, Face, Faces, Material, Part, Project, Transform};
+use crate::skeleton;
+use crate::{Bone, Error, Face, Faces, Material, Part, Project, Transform};
 
 /// One change to a project. Materials, parts and bones are referred to by name.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -181,6 +182,20 @@ pub enum Command {
     /// Cuts every edge of a closed convex part with one flat strip, `amount` from the
     /// edge on both sides. The original faces shrink and keep their ids.
     BevelPart { name: String, amount: f32 },
+    /// A joint that turns the parts bound to it and the bones below it. `head` is where
+    /// the joint is in model space; leave out `parent` for a root bone.
+    AddBone {
+        name: String,
+        parent: Option<String>,
+        head: [f32; 3],
+    },
+    /// Puts one joint elsewhere in model space. Other bones and parts stay where they are.
+    MoveBone { name: String, head: [f32; 3] },
+    /// Parts, child bones and clips follow the new name.
+    RenameBone { name: String, new_name: String },
+    /// Its child bones and bound parts move to its parent, or become roots and unbound.
+    /// Clips forget it.
+    DeleteBone { name: String },
 }
 
 fn default_scale() -> [f32; 3] {
@@ -385,6 +400,21 @@ impl Command {
                 project.parts.push(copy);
             }
             Self::BevelPart { name, amount } => mesh_ops::bevel(part(project, &name)?, amount)?,
+            Self::AddBone { name, parent, head } => {
+                if let Some(parent) = &parent {
+                    bone(project, parent)?;
+                }
+                project.skeleton.push(Bone { name, parent, head });
+            }
+            Self::MoveBone { name, head } => bone(project, &name)?.head = head,
+            Self::RenameBone { name, new_name } => {
+                bone(project, &name)?;
+                skeleton::rename(project, &name, new_name);
+            }
+            Self::DeleteBone { name } => {
+                let parent = bone(project, &name)?.parent.clone();
+                skeleton::delete(project, &name, parent);
+            }
         }
         Ok(())
     }
@@ -430,6 +460,17 @@ fn push_part(
         next_face_id: faces.len() as u32,
         faces,
     });
+}
+
+fn bone<'a>(project: &'a mut Project, name: &str) -> Result<&'a mut Bone, Error> {
+    match project.skeleton.iter().position(|b| b.name == name) {
+        Some(index) => Ok(&mut project.skeleton[index]),
+        None => Err(unknown(
+            "bone",
+            name,
+            project.skeleton.iter().map(|b| &b.name),
+        )),
+    }
 }
 
 fn material<'a>(project: &'a mut Project, name: &str) -> Result<&'a mut Material, Error> {
