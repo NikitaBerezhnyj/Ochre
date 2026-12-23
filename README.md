@@ -10,7 +10,7 @@ Build the `ochre` binary and register it with Claude Code, giving its full path:
 
 ```sh
 cargo build --release -p ochre-cli
-claude mcp add ochre -- C:\path\to\Ochre\target\release\ochre.exe mcp
+claude mcp add ochre -- "C:/path/to/Ochre/target/release/ochre.exe" mcp
 ```
 
 Then ask for a model and say where to save the `.ochre` file.
