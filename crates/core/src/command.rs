@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::mesh_ops;
+use crate::model::unknown;
 use crate::shapes::{self, Mesh};
 use crate::{Error, Face, Faces, Material, Part, Project, Transform};
 
@@ -448,17 +449,19 @@ fn push_part(
 }
 
 fn material<'a>(project: &'a mut Project, name: &str) -> Result<&'a mut Material, Error> {
-    project
-        .materials
-        .iter_mut()
-        .find(|m| m.name == name)
-        .ok_or_else(|| Error::new(format!("there is no material named '{name}'")))
+    match project.materials.iter().position(|m| m.name == name) {
+        Some(index) => Ok(&mut project.materials[index]),
+        None => Err(unknown(
+            "material",
+            name,
+            project.materials.iter().map(|m| &m.name),
+        )),
+    }
 }
 
 fn part<'a>(project: &'a mut Project, name: &str) -> Result<&'a mut Part, Error> {
-    project
-        .parts
-        .iter_mut()
-        .find(|p| p.name == name)
-        .ok_or_else(|| Error::new(format!("there is no part named '{name}'")))
+    match project.parts.iter().position(|p| p.name == name) {
+        Some(index) => Ok(&mut project.parts[index]),
+        None => Err(unknown("part", name, project.parts.iter().map(|p| &p.name))),
+    }
 }

@@ -46,7 +46,10 @@ fn select(part: &Part, faces: &Faces) -> Result<Vec<usize>, Error> {
                 .iter()
                 .find(|&&id| part.faces.iter().all(|f| f.id != id))
             {
-                return Err(Error::new(format!("part '{}' has no face {id}", part.name)));
+                return Err(Error::new(format!(
+                    "part '{}' has no face {id}; inspect the part to see its face ids",
+                    part.name
+                )));
             }
             let ids: HashSet<_> = ids.iter().collect();
             (0..part.faces.len())
