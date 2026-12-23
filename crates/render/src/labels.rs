@@ -34,8 +34,12 @@ pub(crate) fn draw(tile: &mut Tile, surfaces: &[Surface], part: &str) {
         }
         let (x, y) = (at % size, at / size);
         visible[face].push([x as f32, y as f32]);
+        // Between two faces of the part one side draws the line; the outer edge needs all four.
+        let outside = |at: usize| tile.faces[at].is_none_or(|f| surfaces[f].part != part);
         let edge = (x + 1 < size && tile.faces[at + 1] != Some(face))
-            || (y + 1 < size && tile.faces[at + size] != Some(face));
+            || (y + 1 < size && tile.faces[at + size] != Some(face))
+            || (x > 0 && outside(at - 1))
+            || (y > 0 && outside(at - size));
         if edge {
             tile.image.pixels[at] = PAPER;
         }

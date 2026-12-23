@@ -223,8 +223,12 @@ fn labels_mark_only_the_visible_faces_of_one_part() {
     assert!(white(&labelled) > 0);
     assert_eq!(count(&labelled, 'g'), count(&plain, 'g'));
 
-    // Only face 4, the front, is seen: its digit is centred on the box.
     let [l, t, r, b] = area(&plain, 'r').unwrap();
+    for (x, y) in [(l, t + 5), (r - 1, t + 5), (l + 5, t), (l + 5, b - 1)] {
+        assert_eq!(labelled.pixel(x, y), [0; 3], "outline at {x} {y}");
+    }
+
+    // Only face 4, the front, is seen: its digit is centred on the box.
     let (x, y) = ((l + r - 1) / 2, (t + b - 1) / 2);
     let lit: Vec<String> = (y - 2..=y + 2)
         .map(|row| {
