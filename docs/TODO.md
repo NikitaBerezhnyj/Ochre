@@ -9,17 +9,17 @@
 
 ## feat: project model
 
-- [ ] feat: define the project model, commands and undo
+- [x] feat: define the project model, commands and undo
   - Do: in `ochre-core`: `Project` (version, materials, parts, skeleton, clips), JSON save and load that rejects dangling references with a clear error, a serde-tagged `Command` enum and an editor with `apply`, `apply_batch` (all or nothing, one undo step), `undo`, `redo`. Commands for materials and parts (add from explicit vertices and faces, rename, delete, duplicate, set transform and material). Skeleton and clip commands come later. Snapshot undo.
   - Done when: a project round-trips, commands undo and redo, a failing batch changes nothing.
   - Check: `cargo test -p ochre-core --test model`
 
-- [ ] feat: add the shapes
+- [x] feat: add the shapes
   - Do: a command per shape in docs/SPEC.md (box, plane, cylinder, cone, sphere, capsule, revolved profile) with size, segment count and position. Outward normals, counter-clockwise faces.
   - Done when: each shape has the expected counts and bounds, closed shapes are closed and their normals point outward.
   - Check: `cargo test -p ochre-core --test shapes`
 
-- [ ] feat: add the mesh operations
+- [x] feat: add the mesh operations
   - Do: extrude, inset, transform faces or vertices, delete faces, mirror a part across X, bevel, with face selection by id or direction, exactly as docs/SPEC.md defines. Face ids of untouched faces do not change.
   - Done when: each operation produces the expected geometry, closed meshes stay closed, unsupported cases return errors and change nothing.
   - Check: `cargo test -p ochre-core --test mesh_ops`

@@ -1,0 +1,464 @@
+use serde::{Deserialize, Serialize};
+
+use crate::mesh_ops;
+use crate::shapes::{self, Mesh};
+use crate::{Error, Face, Faces, Material, Part, Project, Transform};
+
+/// One change to a project. Materials, parts and bones are referred to by name.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Command {
+    AddMaterial {
+        name: String,
+        color: [f32; 3],
+        #[serde(default = "default_roughness")]
+        roughness: f32,
+        #[serde(default)]
+        metallic: f32,
+    },
+    /// Changes only the given properties.
+    SetMaterial {
+        name: String,
+        color: Option<[f32; 3]>,
+        roughness: Option<f32>,
+        metallic: Option<f32>,
+    },
+    RenameMaterial {
+        name: String,
+        new_name: String,
+    },
+    DuplicateMaterial {
+        name: String,
+        new_name: String,
+    },
+    DeleteMaterial {
+        name: String,
+    },
+    /// Faces list indices into `vertices`, counter-clockwise seen from outside.
+    /// Face ids are numbered from 0 in the given order.
+    AddPart {
+        name: String,
+        material: String,
+        vertices: Vec<[f32; 3]>,
+        faces: Vec<Vec<usize>>,
+        #[serde(default)]
+        transform: Transform,
+    },
+    /// A box centred on `position`; `size` is along X, Y and Z.
+    AddBox {
+        name: String,
+        material: String,
+        size: [f32; 3],
+        #[serde(default)]
+        position: [f32; 3],
+    },
+    /// A flat rectangle facing up; `size` is along X and Z.
+    AddPlane {
+        name: String,
+        material: String,
+        size: [f32; 2],
+        #[serde(default)]
+        position: [f32; 3],
+    },
+    /// Stands along Y, centred on `position`.
+    AddCylinder {
+        name: String,
+        material: String,
+        radius: f32,
+        height: f32,
+        /// Sides around the Y axis, at least 3.
+        segments: usize,
+        #[serde(default)]
+        position: [f32; 3],
+    },
+    /// Stands along Y with the tip up; `position` is halfway up.
+    AddCone {
+        name: String,
+        material: String,
+        radius: f32,
+        height: f32,
+        /// Sides around the Y axis, at least 3.
+        segments: usize,
+        #[serde(default)]
+        position: [f32; 3],
+    },
+    /// A ball centred on `position`.
+    AddSphere {
+        name: String,
+        material: String,
+        radius: f32,
+        /// Sides around the Y axis, at least 3.
+        segments: usize,
+        /// Bands from the bottom to the top, at least 2.
+        rings: usize,
+        #[serde(default)]
+        position: [f32; 3],
+    },
+    /// A cylinder along Y with round ends, centred on `position`.
+    AddCapsule {
+        name: String,
+        material: String,
+        radius: f32,
+        /// From tip to tip, more than twice the radius.
+        height: f32,
+        /// Sides around the Y axis, at least 3.
+        segments: usize,
+        /// Bands in each round end, at least 1.
+        rings: usize,
+        #[serde(default)]
+        position: [f32; 3],
+    },
+    /// A line of `[radius, y]` points turned around the Y axis through `position`.
+    /// Only the first and last radius may be 0; an end off the axis gets a flat cap.
+    AddRevolved {
+        name: String,
+        material: String,
+        profile: Vec<[f32; 2]>,
+        /// Sides around the Y axis, at least 3.
+        segments: usize,
+        #[serde(default)]
+        position: [f32; 3],
+    },
+    RenamePart {
+        name: String,
+        new_name: String,
+    },
+    DuplicatePart {
+        name: String,
+        new_name: String,
+    },
+    DeletePart {
+        name: String,
+    },
+    /// Changes only the given components; rotation is in degrees.
+    SetPartTransform {
+        name: String,
+        position: Option<[f32; 3]>,
+        rotation: Option<[f32; 3]>,
+        scale: Option<[f32; 3]>,
+    },
+    SetPartMaterial {
+        name: String,
+        material: String,
+    },
+    /// Moves, turns and resizes faces around their middle, in the part's own axes.
+    /// Neighbouring faces stretch to follow.
+    TransformFaces {
+        name: String,
+        faces: Faces,
+        #[serde(default)]
+        translation: [f32; 3],
+        /// Degrees about X, then Y, then Z.
+        #[serde(default)]
+        rotation: [f32; 3],
+        #[serde(default = "default_scale")]
+        scale: [f32; 3],
+    },
+    /// Like `transform_faces`, for vertices given by their index in the part.
+    TransformVertices {
+        name: String,
+        vertices: Vec<usize>,
+        #[serde(default)]
+        translation: [f32; 3],
+        /// Degrees about X, then Y, then Z.
+        #[serde(default)]
+        rotation: [f32; 3],
+        #[serde(default = "default_scale")]
+        scale: [f32; 3],
+    },
+    DeleteFaces {
+        name: String,
+        faces: Faces,
+    },
+    /// Pulls faces out along their shared normal, adding walls around them; a negative
+    /// distance pushes them in. Neighbouring faces move together and keep their ids.
+    ExtrudeFaces {
+        name: String,
+        faces: Faces,
+        distance: f32,
+    },
+    /// Makes a smaller copy inside each face, `amount` from its edges, and fills the
+    /// ring between them with new faces. The smaller face keeps the id.
+    InsetFaces {
+        name: String,
+        faces: Faces,
+        amount: f32,
+    },
+    /// Adds a mirror image of a part on the other side of the model's X = 0 plane,
+    /// with the same face ids. A `_L` or `_R` bone is swapped for its counterpart.
+    MirrorPart {
+        name: String,
+        new_name: String,
+    },
+    /// Cuts every edge of a closed convex part with one flat strip, `amount` from the
+    /// edge on both sides. The original faces shrink and keep their ids.
+    BevelPart {
+        name: String,
+        amount: f32,
+    },
+}
+
+fn default_scale() -> [f32; 3] {
+    [1.0; 3]
+}
+
+fn default_roughness() -> f32 {
+    0.8
+}
+
+impl Command {
+    /// May leave the project invalid; the editor validates afterwards.
+    pub(crate) fn apply(&self, project: &mut Project) -> Result<(), Error> {
+        match self.clone() {
+            Self::AddMaterial {
+                name,
+                color,
+                roughness,
+                metallic,
+            } => project.materials.push(Material {
+                name,
+                color,
+                roughness,
+                metallic,
+            }),
+            Self::SetMaterial {
+                name,
+                color,
+                roughness,
+                metallic,
+            } => {
+                let material = material(project, &name)?;
+                material.color = color.unwrap_or(material.color);
+                material.roughness = roughness.unwrap_or(material.roughness);
+                material.metallic = metallic.unwrap_or(material.metallic);
+            }
+            Self::RenameMaterial { name, new_name } => {
+                material(project, &name)?.name = new_name.clone();
+                for part in project.parts.iter_mut().filter(|p| p.material == name) {
+                    part.material = new_name.clone();
+                }
+            }
+            Self::DuplicateMaterial { name, new_name } => {
+                let mut copy = material(project, &name)?.clone();
+                copy.name = new_name;
+                project.materials.push(copy);
+            }
+            Self::DeleteMaterial { name } => {
+                material(project, &name)?;
+                let users: Vec<&str> = project
+                    .parts
+                    .iter()
+                    .filter(|p| p.material == name)
+                    .map(|p| p.name.as_str())
+                    .collect();
+                if !users.is_empty() {
+                    return Err(Error::new(format!(
+                        "material '{name}' is used by {}; give these parts another material first",
+                        users.join(", ")
+                    )));
+                }
+                project.materials.retain(|m| m.name != name);
+            }
+            Self::AddPart {
+                name,
+                material,
+                vertices,
+                faces,
+                transform,
+            } => push_part(project, name, material, transform, (vertices, faces)),
+            Self::AddBox {
+                name,
+                material,
+                size,
+                position,
+            } => push_shape(project, name, material, position, shapes::cuboid(size)?),
+            Self::AddPlane {
+                name,
+                material,
+                size,
+                position,
+            } => push_shape(project, name, material, position, shapes::plane(size)?),
+            Self::AddCylinder {
+                name,
+                material,
+                radius,
+                height,
+                segments,
+                position,
+            } => {
+                let mesh = shapes::cylinder(radius, height, segments)?;
+                push_shape(project, name, material, position, mesh);
+            }
+            Self::AddCone {
+                name,
+                material,
+                radius,
+                height,
+                segments,
+                position,
+            } => {
+                let mesh = shapes::cone(radius, height, segments)?;
+                push_shape(project, name, material, position, mesh);
+            }
+            Self::AddSphere {
+                name,
+                material,
+                radius,
+                segments,
+                rings,
+                position,
+            } => {
+                let mesh = shapes::sphere(radius, segments, rings)?;
+                push_shape(project, name, material, position, mesh);
+            }
+            Self::AddCapsule {
+                name,
+                material,
+                radius,
+                height,
+                segments,
+                rings,
+                position,
+            } => {
+                let mesh = shapes::capsule(radius, height, segments, rings)?;
+                push_shape(project, name, material, position, mesh);
+            }
+            Self::AddRevolved {
+                name,
+                material,
+                profile,
+                segments,
+                position,
+            } => {
+                let mesh = shapes::revolved(&profile, segments)?;
+                push_shape(project, name, material, position, mesh);
+            }
+            Self::RenamePart { name, new_name } => part(project, &name)?.name = new_name,
+            Self::DuplicatePart { name, new_name } => {
+                let mut copy = part(project, &name)?.clone();
+                copy.name = new_name;
+                project.parts.push(copy);
+            }
+            Self::DeletePart { name } => {
+                part(project, &name)?;
+                project.parts.retain(|p| p.name != name);
+            }
+            Self::SetPartTransform {
+                name,
+                position,
+                rotation,
+                scale,
+            } => {
+                let transform = &mut part(project, &name)?.transform;
+                transform.position = position.unwrap_or(transform.position);
+                transform.rotation = rotation.unwrap_or(transform.rotation);
+                transform.scale = scale.unwrap_or(transform.scale);
+            }
+            Self::SetPartMaterial { name, material } => part(project, &name)?.material = material,
+            Self::TransformFaces {
+                name,
+                faces,
+                translation,
+                rotation,
+                scale,
+            } => {
+                let part = part(project, &name)?;
+                mesh_ops::transform_faces(part, &faces, translation, rotation, scale)?;
+            }
+            Self::TransformVertices {
+                name,
+                vertices,
+                translation,
+                rotation,
+                scale,
+            } => {
+                let part = part(project, &name)?;
+                mesh_ops::transform_vertices(part, &vertices, translation, rotation, scale)?;
+            }
+            Self::DeleteFaces { name, faces } => {
+                mesh_ops::delete_faces(part(project, &name)?, &faces)?;
+            }
+            Self::ExtrudeFaces {
+                name,
+                faces,
+                distance,
+            } => mesh_ops::extrude_faces(part(project, &name)?, &faces, distance)?,
+            Self::InsetFaces {
+                name,
+                faces,
+                amount,
+            } => mesh_ops::inset_faces(part(project, &name)?, &faces, amount)?,
+            Self::MirrorPart { name, new_name } => {
+                let mut copy = part(project, &name)?.clone();
+                copy.name = new_name;
+                mesh_ops::mirror(&mut copy);
+                copy.bone = copy.bone.map(|bone| {
+                    other_side(&bone)
+                        .filter(|other| project.skeleton.iter().any(|b| &b.name == other))
+                        .unwrap_or(bone)
+                });
+                project.parts.push(copy);
+            }
+            Self::BevelPart { name, amount } => mesh_ops::bevel(part(project, &name)?, amount)?,
+        }
+        Ok(())
+    }
+}
+
+fn other_side(bone: &str) -> Option<String> {
+    bone.strip_suffix("_L")
+        .map(|stem| format!("{stem}_R"))
+        .or_else(|| bone.strip_suffix("_R").map(|stem| format!("{stem}_L")))
+}
+
+fn push_shape(
+    project: &mut Project,
+    name: String,
+    material: String,
+    position: [f32; 3],
+    mesh: Mesh,
+) {
+    let transform = Transform {
+        position,
+        ..Transform::default()
+    };
+    push_part(project, name, material, transform, mesh);
+}
+
+fn push_part(
+    project: &mut Project,
+    name: String,
+    material: String,
+    transform: Transform,
+    (vertices, faces): Mesh,
+) {
+    let faces: Vec<Face> = (0..)
+        .zip(faces)
+        .map(|(id, vertices)| Face { id, vertices })
+        .collect();
+    project.parts.push(Part {
+        name,
+        material,
+        bone: None,
+        transform,
+        vertices,
+        next_face_id: faces.len() as u32,
+        faces,
+    });
+}
+
+fn material<'a>(project: &'a mut Project, name: &str) -> Result<&'a mut Material, Error> {
+    project
+        .materials
+        .iter_mut()
+        .find(|m| m.name == name)
+        .ok_or_else(|| Error::new(format!("there is no material named '{name}'")))
+}
+
+fn part<'a>(project: &'a mut Project, name: &str) -> Result<&'a mut Part, Error> {
+    project
+        .parts
+        .iter_mut()
+        .find(|p| p.name == name)
+        .ok_or_else(|| Error::new(format!("there is no part named '{name}'")))
+}
