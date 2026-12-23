@@ -289,3 +289,15 @@ fn impossible_requests_say_why() {
     assert!(message(render(&project, &View::ALL, 10_000, None)).contains("size"));
     assert!(message(render(&project, &View::ALL, SIZE, Some("tail"))).contains("tail"));
 }
+
+#[test]
+fn a_very_long_part_seen_end_on_still_renders_quickly() {
+    let project = build(json!([
+        {"type": "add_box", "name": "rod", "material": "red",
+         "size": [0.01, 0.01, 100000], "position": [0, 1, 0]},
+    ]));
+    let started = std::time::Instant::now();
+    let image = one(&project, View::Front);
+    assert!(count(&image, 'r') > 0);
+    assert!(started.elapsed().as_secs() < 5);
+}

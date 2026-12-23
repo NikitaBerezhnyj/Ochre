@@ -126,10 +126,23 @@ impl Tile {
     /// A one-pixel line, hidden where something is within `bias` of it or nearer.
     pub fn line(&mut self, from: [f32; 3], to: [f32; 3], bias: f32, color: [u8; 3]) {
         let (a, b) = (self.project(from), self.project(to));
-        let steps = (b[0] - a[0]).abs().max((b[1] - a[1]).abs()).ceil().max(1.0);
         let size = self.image.width as usize;
+        // Only the stretch inside the picture is walked: a line may be far longer.
+        let (mut first, mut last) = (0.0f32, 1.0f32);
+        for k in [0, 1] {
+            let along = b[k] - a[k];
+            if along != 0.0 {
+                let (t, u) = (-a[k] / along, (size as f32 - a[k]) / along);
+                (first, last) = (first.max(t.min(u)), last.min(t.max(u)));
+            }
+        }
+        if first > last {
+            return;
+        }
+        let length = (b[0] - a[0]).abs().max((b[1] - a[1]).abs());
+        let steps = (length * (last - first)).ceil().max(1.0);
         for i in 0..=steps as usize {
-            let t = i as f32 / steps;
+            let t = first + (last - first) * i as f32 / steps;
             let [x, y, near] = std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t);
             if x < 0.0 || y < 0.0 || x >= size as f32 || y >= size as f32 {
                 continue;
