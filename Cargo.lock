@@ -2101,6 +2101,7 @@ dependencies = [
  "base64 0.22.1",
  "clap",
  "ochre-core",
+ "ochre-export",
  "ochre-render",
  "rmcp",
  "serde",
@@ -2120,6 +2121,10 @@ dependencies = [
 [[package]]
 name = "ochre-export"
 version = "0.1.0"
+dependencies = [
+ "ochre-core",
+ "serde_json",
+]
 
 [[package]]
 name = "ochre-link"

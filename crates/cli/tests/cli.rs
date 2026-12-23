@@ -209,3 +209,26 @@ fn draws_a_clip_as_a_contact_sheet() {
     let error = fails(&dir, &["sheet", "m.ochre", "walk", "walk.png"]);
     assert!(error.contains("idle"), "{error}");
 }
+
+#[test]
+fn exports_a_model_and_only_to_glb() {
+    let dir = model("export");
+
+    let said = ok(&dir, &["export", "m.ochre", "m.glb"], "");
+    assert!(said.contains("m.glb"), "{said}");
+    assert!(
+        std::fs::read(dir.join("m.glb"))
+            .unwrap()
+            .starts_with(b"glTF")
+    );
+
+    // Such as the two names given the wrong way round.
+    let before = std::fs::read(dir.join("m.ochre")).unwrap();
+    let error = fails(&dir, &["export", "m.ochre", "m.ochre"]);
+    assert!(error.contains(".glb"), "{error}");
+    assert_eq!(std::fs::read(dir.join("m.ochre")).unwrap(), before);
+
+    ok(&dir, &["new", "empty.ochre"], "");
+    let error = fails(&dir, &["export", "empty.ochre", "empty.glb"]);
+    assert!(error.contains("add a part"), "{error}");
+}

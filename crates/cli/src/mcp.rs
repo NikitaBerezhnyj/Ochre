@@ -89,6 +89,12 @@ struct RenderClipArgs {
     size: Option<u32>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct ExportArgs {
+    /// Where to write the model, preferably absolute; the name ends in .glb.
+    path: PathBuf,
+}
+
 #[tool_router]
 impl Server {
     #[tool(
@@ -188,6 +194,21 @@ impl Server {
         ]))
     }
 
+    #[tool(
+        description = "Write the open project as a GLB model for a game engine, with its \
+        materials, skeleton and clips."
+    )]
+    fn export(
+        &self,
+        Parameters(ExportArgs { path }): Parameters<ExportArgs>,
+    ) -> Result<String, String> {
+        let file = self.file();
+        let project = Project::load(opened(&file)?).map_err(text)?;
+        let path = std::path::absolute(&path).map_err(|e| format!("not a usable path: {e}"))?;
+        ochre_export::export(&project, &path).map_err(text)?;
+        Ok(format!("wrote {}", path.display()))
+    }
+
     fn file(&self) -> MutexGuard<'_, Option<PathBuf>> {
         // The path is assigned in one step, so a panic cannot leave it half written.
         self.file.lock().unwrap_or_else(PoisonError::into_inner)
@@ -215,7 +236,7 @@ it forward. Render with bones to see the joints.
 
 Then add a clip (add_clip) and pose it with set_keyframe; a keyframe lists only the bones it \
 poses. mirror_keyframe swaps left and right, which gives the second step of a walk. inspect lists \
-the keyframes. Look at the movement with render_clip."
+the keyframes. Look at the movement with render_clip. export writes the finished model for a game."
 )]
 impl ServerHandler for Server {}
 

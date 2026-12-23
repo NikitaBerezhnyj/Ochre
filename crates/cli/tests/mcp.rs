@@ -163,6 +163,16 @@ fn creates_changes_inspects_and_renders_a_model() {
     let error = server.fails("render_clip", json!({"clip": "run"}));
     assert!(error.contains("bow"), "{error}");
 
+    let exported = server.ok("export", json!({"path": "m.glb"}));
+    assert!(exported.starts_with("wrote "), "{exported}");
+    assert!(
+        std::fs::read(dir.join("m.glb"))
+            .unwrap()
+            .starts_with(b"glTF")
+    );
+    let error = server.fails("export", json!({"path": "m.fbx"}));
+    assert!(error.contains(".glb"), "{error}");
+
     let opened = server.ok("open_project", json!({"path": dir.join("m.ochre")}));
     assert!(opened.starts_with("opened "), "{opened}");
     server.stop();
@@ -218,7 +228,14 @@ fn describes_itself_well_enough_to_need_no_documentation() {
     names.sort_unstable();
     assert_eq!(
         names,
-        ["apply", "inspect", "open_project", "render", "render_clip"]
+        [
+            "apply",
+            "export",
+            "inspect",
+            "open_project",
+            "render",
+            "render_clip"
+        ]
     );
 
     let schema = &tools.iter().find(|t| t["name"] == "apply").unwrap()["inputSchema"];

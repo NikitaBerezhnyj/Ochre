@@ -8,3 +8,6 @@ Facts for later sessions that the code does not show.
 - Mesh commands work in the part's own axes and units, `+y` and friends included, so normals reported to an AI should be in the same axes. Face ids are stable, vertex indices are not: extrude, delete and bevel renumber them.
 - Bevel accepts convex parts with several faces in one plane (an extruded or inset box). Where such a seam runs into a real corner at a slant, the cut there is slightly tilted; this was accepted.
 - Working-copy files can have CRLF endings, so scripted multi-line replacements that expect `\n` silently match nothing.
+- Godot 4.7.2 import defaults change clips: the animation optimizer drops the key at a sharp corner and keeps the next one, shifting a peak by up to a frame and bending the ramp before it; tracks that stay at rest are removed. The GLB itself is exact (`GLTFDocument` at run time, with `remove_immutable_tracks` off). Turning `optimizer/enabled` off on the AnimationPlayer in the import settings also keeps every key.
+- glTF has no loop flag; Godot's import decides it from the clip name. Clips are exported under their own names, so a looping `walk` arrives not looping, while one named `walk-loop` arrives as `walk`, looping.
+- Godot names other nodes before bones, so a node sharing a bone's name renames the bone.
