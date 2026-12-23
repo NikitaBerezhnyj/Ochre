@@ -188,3 +188,24 @@ fn errors_say_what_to_do_instead() {
         "three-quarter",
     );
 }
+
+#[test]
+fn draws_a_clip_as_a_contact_sheet() {
+    let dir = model("sheet");
+    apply(
+        &dir,
+        json!({"type": "add_clip", "name": "idle", "length": 1.0, "loop": true}),
+    );
+
+    let said = ok(&dir, &["sheet", "m.ochre", "idle", "idle.png"], "");
+    assert!(said.contains("frames at 0, 0.125, 0.25"), "{said}");
+    assert_eq!(png_size(&dir, "idle.png"), (3 * 257 - 1, 3 * 257 - 1));
+
+    let args = ["sheet", "m.ochre", "idle", "two.png"];
+    let options = ["--view", "left", "--frames", "2", "--size", "128"];
+    ok(&dir, &[&args[..], &options].concat(), "");
+    assert_eq!(png_size(&dir, "two.png"), (257, 128));
+
+    let error = fails(&dir, &["sheet", "m.ochre", "walk", "walk.png"]);
+    assert!(error.contains("idle"), "{error}");
+}

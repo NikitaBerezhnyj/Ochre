@@ -1,6 +1,6 @@
 //! What a project contains, in a form meant for an AI to read.
 
-use ochre_core::{Error, Material, Part, Project, Surface};
+use ochre_core::{Bone, Clip, Error, Material, Part, Project, Surface};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -9,6 +9,8 @@ pub struct Summary<'a> {
     bounds: Option<Bounds>,
     materials: &'a [Material],
     parts: Vec<PartSummary<'a>>,
+    bones: &'a [Bone],
+    clips: &'a [Clip],
 }
 
 #[derive(Serialize)]
@@ -80,6 +82,8 @@ pub fn inspect<'a>(project: &'a Project, detail: Option<&str>) -> Result<Summary
         bounds: bounds(surfaces.iter()),
         materials: &project.materials,
         parts,
+        bones: &project.skeleton,
+        clips: &project.clips,
     })
 }
 

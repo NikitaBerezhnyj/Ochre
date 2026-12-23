@@ -1,10 +1,10 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::Error;
+use crate::{Error, Pose};
 
 const VERSION: u32 = 1;
 
@@ -73,6 +73,7 @@ impl Default for Transform {
 pub struct Bone {
     pub name: String,
     pub parent: Option<String>,
+    /// Where the joint is in model space at rest, not relative to the parent.
     pub head: [f32; 3],
 }
 
@@ -93,21 +94,26 @@ pub struct Keyframe {
     pub time: f32,
     pub easing: Easing,
     /// Keyed by bone name; bones left out are not keyed.
-    pub pose: BTreeMap<String, BonePose>,
+    pub pose: Pose,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+/// How a pose changes on the way from one keyframe to the next.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Easing {
+    #[default]
     Linear,
     EaseInOut,
     Step,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// How one bone is turned and moved away from rest.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
 pub struct BonePose {
+    /// Degrees about the parent's X, then Y, then Z.
     pub rotation: [f32; 3],
+    /// Metres along the parent's axes.
     pub translation: [f32; 3],
 }
 
@@ -149,6 +155,11 @@ impl Project {
     pub fn part(&self, name: &str) -> Result<&Part, Error> {
         let found = self.parts.iter().find(|p| p.name == name);
         found.ok_or_else(|| unknown("part", name, self.parts.iter().map(|p| &p.name)))
+    }
+
+    pub fn clip(&self, name: &str) -> Result<&Clip, Error> {
+        let found = self.clips.iter().find(|c| c.name == name);
+        found.ok_or_else(|| unknown("clip", name, self.clips.iter().map(|c| &c.name)))
     }
 
     pub(crate) fn validate(&self) -> Result<(), Error> {
@@ -215,8 +226,26 @@ impl Project {
         for clip in &self.clips {
             let what = format!("clip '{}'", clip.name);
             finite(&what, [&clip.length])?;
+            if clip.length <= 0.0 {
+                return Err(Error::new(format!(
+                    "{what}: the length must be more than 0"
+                )));
+            }
+            let mut previous = None;
             for key in &clip.keyframes {
                 finite(&what, [&key.time])?;
+                if !(0.0..=clip.length).contains(&key.time) {
+                    return Err(Error::new(format!(
+                        "{what}: the keyframe at {} s is outside its length of {} s",
+                        key.time, clip.length
+                    )));
+                }
+                if previous.is_some_and(|time| time >= key.time) {
+                    return Err(Error::new(format!(
+                        "{what}: keyframes must be in order of time, each at its own"
+                    )));
+                }
+                previous = Some(key.time);
                 for (bone, pose) in &key.pose {
                     if !bones.contains(bone.as_str()) {
                         return Err(missing(&what, "bone", bone));

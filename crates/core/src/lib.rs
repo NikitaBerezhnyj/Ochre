@@ -1,15 +1,18 @@
+mod clips;
 mod command;
 mod editor;
 mod eval;
 mod mesh_ops;
 mod model;
 mod shapes;
+mod skeleton;
 
 pub use command::Command;
 pub use editor::Editor;
-pub use eval::Surface;
+pub use eval::{Pose, Surface};
 pub use mesh_ops::{Direction, Faces};
 pub use model::{Bone, BonePose, Clip, Easing, Face, Keyframe, Material, Part, Project, Transform};
+pub use skeleton::Preset;
 
 /// A message saying what was wrong, meant to be shown to a person or an AI.
 #[derive(Debug, Clone, PartialEq)]

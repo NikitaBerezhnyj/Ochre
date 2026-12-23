@@ -1,12 +1,17 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::clips;
 use crate::mesh_ops;
 use crate::model::unknown;
 use crate::shapes::{self, Mesh};
-use crate::{Error, Face, Faces, Material, Part, Project, Transform};
+use crate::skeleton;
+use crate::{
+    Bone, Clip, Easing, Error, Face, Faces, Keyframe, Material, Part, Pose, Preset, Project,
+    Transform,
+};
 
-/// One change to a project. Materials, parts and bones are referred to by name.
+/// One change to a project. Materials, parts, bones and clips are referred to by name.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
@@ -134,6 +139,9 @@ pub enum Command {
     },
     /// Paints a part with another material.
     SetPartMaterial { name: String, material: String },
+    /// Binds a part rigidly to a bone so that it moves with it; leave out `bone` to
+    /// unbind. The part stays where it is.
+    SetPartBone { name: String, bone: Option<String> },
     /// Moves, turns and resizes faces around their middle, in the part's own axes.
     /// Neighbouring faces stretch to follow.
     TransformFaces {
@@ -181,6 +189,69 @@ pub enum Command {
     /// Cuts every edge of a closed convex part with one flat strip, `amount` from the
     /// edge on both sides. The original faces shrink and keep their ids.
     BevelPart { name: String, amount: f32 },
+    /// A joint that turns the parts bound to it and the bones below it. `head` is where
+    /// the joint is in model space; leave out `parent` for a root bone.
+    AddBone {
+        name: String,
+        parent: Option<String>,
+        head: [f32; 3],
+    },
+    /// Puts one joint elsewhere in model space. Other bones and parts stay where they are.
+    MoveBone { name: String, head: [f32; 3] },
+    /// Parts, child bones and clips follow the new name.
+    RenameBone { name: String, new_name: String },
+    /// Its child bones and bound parts move to its parent, or become roots and unbound.
+    /// Clips forget it.
+    DeleteBone { name: String },
+    /// A whole skeleton for a character standing on the floor, facing +Z, `height` metres
+    /// tall from the floor to the top of its head. Only for a project without bones.
+    AddSkeleton { preset: Preset, height: f32 },
+    /// A named movement such as walk, `length` seconds long, without keyframes yet. A
+    /// looping clip goes on from its last keyframe to its first.
+    AddClip {
+        name: String,
+        length: f32,
+        #[serde(default, rename = "loop")]
+        looping: bool,
+    },
+    /// Changes only the given properties. No keyframe may be left beyond the length.
+    SetClip {
+        name: String,
+        length: Option<f32>,
+        #[serde(rename = "loop")]
+        looping: Option<bool>,
+    },
+    /// Gives a clip a new name.
+    RenameClip { name: String, new_name: String },
+    /// Removes a clip.
+    DeleteClip { name: String },
+    /// The pose at `time` seconds, by bone name. Replaces a keyframe already there.
+    /// Bones left out are not keyed here: they move between their other keyframes, or
+    /// stay at rest if the clip never keys them.
+    SetKeyframe {
+        clip: String,
+        time: f32,
+        /// How the pose changes from this keyframe to the next.
+        #[serde(default)]
+        easing: Easing,
+        pose: Pose,
+    },
+    /// Moves a keyframe to another time.
+    MoveKeyframe {
+        clip: String,
+        time: f32,
+        new_time: f32,
+    },
+    /// Removes the keyframe at `time`.
+    DeleteKeyframe { clip: String, time: f32 },
+    /// Writes the keyframe at `time` mirrored, with `_L` and `_R` bones swapped, to
+    /// `new_time`, replacing a keyframe there; leave out `new_time` to mirror it in place.
+    /// For the second step of a walk, mirror the first half a length later.
+    MirrorKeyframe {
+        clip: String,
+        time: f32,
+        new_time: Option<f32>,
+    },
 }
 
 fn default_scale() -> [f32; 3] {
@@ -340,6 +411,12 @@ impl Command {
                 transform.scale = scale.unwrap_or(transform.scale);
             }
             Self::SetPartMaterial { name, material } => part(project, &name)?.material = material,
+            Self::SetPartBone { name, bone: target } => {
+                if let Some(target) = &target {
+                    bone(project, target)?;
+                }
+                part(project, &name)?.bone = target;
+            }
             Self::TransformFaces {
                 name,
                 faces,
@@ -378,22 +455,91 @@ impl Command {
                 copy.name = new_name;
                 mesh_ops::mirror(&mut copy);
                 copy.bone = copy.bone.map(|bone| {
-                    other_side(&bone)
+                    skeleton::other_side(&bone)
                         .filter(|other| project.skeleton.iter().any(|b| &b.name == other))
                         .unwrap_or(bone)
                 });
                 project.parts.push(copy);
             }
             Self::BevelPart { name, amount } => mesh_ops::bevel(part(project, &name)?, amount)?,
+            Self::AddBone { name, parent, head } => {
+                if let Some(parent) = &parent {
+                    bone(project, parent)?;
+                }
+                project.skeleton.push(Bone { name, parent, head });
+            }
+            Self::MoveBone { name, head } => bone(project, &name)?.head = head,
+            Self::RenameBone { name, new_name } => {
+                bone(project, &name)?;
+                skeleton::rename(project, &name, new_name);
+            }
+            Self::DeleteBone { name } => {
+                let parent = bone(project, &name)?.parent.clone();
+                skeleton::delete(project, &name, parent);
+            }
+            Self::AddSkeleton { preset, height } => {
+                skeleton::add_preset(project, preset, height)?;
+            }
+            Self::AddClip {
+                name,
+                length,
+                looping,
+            } => project.clips.push(Clip {
+                name,
+                length,
+                looping,
+                keyframes: Vec::new(),
+            }),
+            Self::SetClip {
+                name,
+                length,
+                looping,
+            } => {
+                let clip = clip(project, &name)?;
+                clip.length = length.unwrap_or(clip.length);
+                clip.looping = looping.unwrap_or(clip.looping);
+            }
+            Self::RenameClip { name, new_name } => clip(project, &name)?.name = new_name,
+            Self::DeleteClip { name } => {
+                clip(project, &name)?;
+                project.clips.retain(|c| c.name != name);
+            }
+            Self::SetKeyframe {
+                clip: name,
+                time,
+                easing,
+                pose,
+            } => {
+                for posed in pose.keys() {
+                    bone(project, posed)?;
+                }
+                let key = Keyframe { time, easing, pose };
+                clips::set_keyframe(clip(project, &name)?, key);
+            }
+            Self::MoveKeyframe {
+                clip: name,
+                time,
+                new_time,
+            } => clips::move_keyframe(clip(project, &name)?, time, new_time)?,
+            Self::DeleteKeyframe { clip: name, time } => {
+                clips::delete_keyframe(clip(project, &name)?, time)?;
+            }
+            Self::MirrorKeyframe {
+                clip: name,
+                time,
+                new_time,
+            } => {
+                let source = clips::keyframe(clip(project, &name)?, time)?.clone();
+                let key = Keyframe {
+                    time: new_time.unwrap_or(source.time),
+                    easing: source.easing,
+                    pose: project.mirrored_pose(&source.pose),
+                };
+                clips::set_keyframe(clip(project, &name)?, key);
+            }
         }
         Ok(())
     }
-}
-
-fn other_side(bone: &str) -> Option<String> {
-    bone.strip_suffix("_L")
-        .map(|stem| format!("{stem}_R"))
-        .or_else(|| bone.strip_suffix("_R").map(|stem| format!("{stem}_L")))
 }
 
 fn push_shape(
@@ -430,6 +576,24 @@ fn push_part(
         next_face_id: faces.len() as u32,
         faces,
     });
+}
+
+fn bone<'a>(project: &'a mut Project, name: &str) -> Result<&'a mut Bone, Error> {
+    match project.skeleton.iter().position(|b| b.name == name) {
+        Some(index) => Ok(&mut project.skeleton[index]),
+        None => Err(unknown(
+            "bone",
+            name,
+            project.skeleton.iter().map(|b| &b.name),
+        )),
+    }
+}
+
+fn clip<'a>(project: &'a mut Project, name: &str) -> Result<&'a mut Clip, Error> {
+    match project.clips.iter().position(|c| c.name == name) {
+        Some(index) => Ok(&mut project.clips[index]),
+        None => Err(unknown("clip", name, project.clips.iter().map(|c| &c.name))),
+    }
 }
 
 fn material<'a>(project: &'a mut Project, name: &str) -> Result<&'a mut Material, Error> {

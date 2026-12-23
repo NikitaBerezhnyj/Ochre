@@ -48,6 +48,24 @@ enum Action {
         /// Mark the faces of this part with their ids.
         #[arg(long, value_name = "PART")]
         labels: Option<String>,
+        /// Draw the skeleton over the model.
+        #[arg(long)]
+        bones: bool,
+    },
+    /// Draw evenly spaced frames of a clip into one PNG, row by row.
+    Sheet {
+        file: PathBuf,
+        clip: String,
+        out: PathBuf,
+        /// front, back, left, right, top or three-quarter, which is used if left out.
+        #[arg(long)]
+        view: Option<View>,
+        /// How many frames, 8 if left out.
+        #[arg(long)]
+        frames: Option<u32>,
+        /// Side of one frame in pixels, 256 if left out.
+        #[arg(long)]
+        size: Option<u32>,
     },
     /// Serve the same actions to an AI as MCP tools over stdin and stdout.
     Mcp,
@@ -96,16 +114,21 @@ fn run(action: Action) -> Result<String, Error> {
             views,
             size,
             labels,
+            bones,
         } => {
-            let image = draw(&load(&file)?, views, size, labels.as_deref())?;
-            std::fs::write(&out, image.to_png())
-                .map_err(|e| Error::new(format!("cannot write {}: {e}", out.display())))?;
-            Ok(format!(
-                "wrote {} ({}x{})",
-                out.display(),
-                image.width,
-                image.height
-            ))
+            let image = draw(&load(&file)?, views, size, labels.as_deref(), bones)?;
+            write(&out, &image)
+        }
+        Action::Sheet {
+            file,
+            clip,
+            out,
+            view,
+            frames,
+            size,
+        } => {
+            let (image, times) = sheet(&load(&file)?, &clip, view, frames, size)?;
+            Ok(format!("{}\n{}", write(&out, &image)?, frame_times(&times)))
         }
         Action::Mcp => mcp::serve().map(|()| String::new()),
     }
@@ -139,13 +162,47 @@ fn draw(
     views: Vec<View>,
     size: Option<u32>,
     labels: Option<&str>,
+    bones: bool,
 ) -> Result<Image, Error> {
     let views = if views.is_empty() {
         View::ALL.to_vec()
     } else {
         views
     };
-    ochre_render::render(project, &views, size.unwrap_or(384), labels)
+    ochre_render::render(project, &views, size.unwrap_or(384), labels, bones)
+}
+
+fn sheet(
+    project: &Project,
+    clip: &str,
+    view: Option<View>,
+    frames: Option<u32>,
+    size: Option<u32>,
+) -> Result<(Image, Vec<f32>), Error> {
+    ochre_render::sheet(
+        project,
+        clip,
+        view.unwrap_or(View::ThreeQuarter),
+        frames.unwrap_or(8),
+        size.unwrap_or(256),
+    )
+}
+
+fn frame_times(times: &[f32]) -> String {
+    let times: Vec<_> = times.iter().map(f32::to_string).collect();
+    format!("frames at {} s", times.join(", "))
+}
+
+/// Returns what to say about the written picture.
+fn write(out: &Path, image: &Image) -> Result<String, Error> {
+    std::fs::write(out, image.to_png())
+        .map_err(|e| Error::new(format!("cannot write {}: {e}", out.display())))?;
+    Ok(format!(
+        "wrote {} ({}x{})",
+        out.display(),
+        image.width,
+        image.height
+    ))
 }
 
 fn parse(json: &str) -> Result<Value, Error> {

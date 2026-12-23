@@ -1,7 +1,12 @@
 //! The project as the renderers and exporters see it: faces placed in the model.
 
+use std::collections::{BTreeMap, HashMap};
+
 use crate::mesh_ops::{normal, rotate, unit};
-use crate::{Face, Part, Project, Transform};
+use crate::{Bone, BonePose, Face, Part, Project, Transform};
+
+/// How bones are turned and moved away from rest, by name. Bones left out are at rest.
+pub type Pose = BTreeMap<String, BonePose>;
 
 /// One face of a part in model space.
 #[derive(Debug, Clone, PartialEq)]
@@ -30,8 +35,24 @@ impl Part {
 }
 
 impl Project {
-    /// Every face of every part. The project must be valid.
+    /// Every face of every part, at rest. The project must be valid.
     pub fn surfaces(&self) -> Vec<Surface<'_>> {
+        self.posed_surfaces(&Pose::new())
+    }
+
+    /// Where the joint of each bone is in a pose, in the order of the skeleton.
+    pub fn posed_heads(&self, pose: &Pose) -> Vec<[f32; 3]> {
+        let bones = self.skeleton.iter();
+        bones.map(|bone| self.frame(bone, pose).head).collect()
+    }
+
+    /// Every face of every part, each moved by the bone it is bound to.
+    pub fn posed_surfaces(&self, pose: &Pose) -> Vec<Surface<'_>> {
+        let frames: HashMap<&str, Frame> = self
+            .skeleton
+            .iter()
+            .map(|bone| (bone.name.as_str(), self.frame(bone, pose)))
+            .collect();
         let mut surfaces = Vec::new();
         for part in &self.parts {
             let color = self
@@ -40,10 +61,14 @@ impl Project {
                 .find(|m| m.name == part.material)
                 .expect("a valid project has every material it names")
                 .color;
+            let frame = part
+                .bone
+                .as_ref()
+                .map_or(Frame::ORIGIN, |bone| frames[bone.as_str()]);
             let vertices: Vec<_> = part
                 .vertices
                 .iter()
-                .map(|&v| place(&part.transform, v))
+                .map(|&v| frame.carry(place(&part.transform, v)))
                 .collect();
             let mirrored = part.transform.scale.iter().product::<f32>() < 0.0;
             for face in &part.faces {
@@ -63,6 +88,53 @@ impl Project {
             }
         }
         surfaces
+    }
+
+    fn frame(&self, bone: &Bone, pose: &Pose) -> Frame {
+        let parent = bone.parent.as_ref().map_or(Frame::ORIGIN, |name| {
+            let parent = self.skeleton.iter().find(|b| &b.name == name);
+            let parent = parent.expect("a valid project has every bone it names");
+            self.frame(parent, pose)
+        });
+        let local = pose.get(&bone.name);
+        let rotation = local.map_or([0.0; 3], |p| p.rotation);
+        let translation = local.map_or([0.0; 3], |p| p.translation);
+        Frame {
+            rest: bone.head,
+            head: parent.carry(std::array::from_fn(|a| bone.head[a] + translation[a])),
+            axes: Frame::ORIGIN
+                .axes
+                .map(|axis| parent.turn(rotate(axis, rotation))),
+        }
+    }
+}
+
+/// What a bone does to the things that hang on it.
+#[derive(Clone, Copy)]
+struct Frame {
+    /// The joint at rest and in the pose.
+    rest: [f32; 3],
+    head: [f32; 3],
+    /// Where the model's X, Y and Z axes point now.
+    axes: [[f32; 3]; 3],
+}
+
+impl Frame {
+    /// Changes nothing; what a root bone hangs on.
+    const ORIGIN: Self = Self {
+        rest: [0.0; 3],
+        head: [0.0; 3],
+        axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+    };
+
+    fn turn(&self, v: [f32; 3]) -> [f32; 3] {
+        std::array::from_fn(|a| (0..3).map(|i| self.axes[i][a] * v[i]).sum())
+    }
+
+    /// Takes a point in model space at rest to where it is in the pose.
+    fn carry(&self, p: [f32; 3]) -> [f32; 3] {
+        let turned = self.turn(std::array::from_fn(|a| p[a] - self.rest[a]));
+        std::array::from_fn(|a| self.head[a] + turned[a])
     }
 }
 

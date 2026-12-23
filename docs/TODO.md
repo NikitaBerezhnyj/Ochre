@@ -43,17 +43,17 @@
 
 ## feat: animation
 
-- [ ] feat: add skeletons and binding parts to bones
+- [x] feat: add skeletons and binding parts to bones
   - Do: bone commands (add, move, delete, rename, preset `humanoid` and `quadruped` at a given height), bind a part to a bone, pose evaluation in `ochre-core` following the conventions in docs/SPEC.md, bone overlay in the renderer.
   - Done when: rotating a bone moves its parts and descendants to the expected coordinates.
   - Check: `cargo test -p ochre-core --test skeleton`
 
-- [ ] feat: add clips and keyframes
+- [x] feat: add clips and keyframes
   - Do: clip and keyframe commands, easing, looping, pose mirroring, evaluation of a clip at any time.
   - Done when: sampled poses match expected values, including mirrored ones and the loop seam.
   - Check: `cargo test -p ochre-core --test clips`
 
-- [ ] feat: render clips as contact sheets
+- [x] feat: render clips as contact sheets
   - Do: contact sheet of evenly spaced frames from a chosen view with a fixed framing across frames; CLI `sheet`; MCP render clip tool returning the image and the frame times.
   - Done when: frames of a moving part differ in the expected direction. Look at a sample sheet yourself.
   - Check: `cargo test -p ochre-render --test sheet`

@@ -1,6 +1,7 @@
 //! Draws a project into images on the CPU, so that no window or GPU is needed.
 
 mod labels;
+mod overlay;
 mod raster;
 
 use ochre_core::{Error, Project, Surface};
@@ -13,6 +14,9 @@ const SEPARATOR: [u8; 3] = [40, 42, 46];
 
 /// Side of one view in pixels.
 pub const SIZES: std::ops::RangeInclusive<u32> = 64..=2048;
+
+/// Frames in one contact sheet.
+pub const FRAMES: std::ops::RangeInclusive<u32> = 1..=32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -122,68 +126,126 @@ impl Image {
 /// Draws the views as square tiles of `size` pixels, in the given order, row by
 /// row in a nearly square sheet separated by one-pixel lines. Each view is
 /// framed to fit the model. With `labels`, the visible faces of that part are
-/// outlined and marked with their ids.
+/// outlined and marked with their ids. With `bones`, the skeleton at rest is drawn
+/// over everything: a mark on each joint and a line to it from its parent's.
 pub fn render(
     project: &Project,
     views: &[View],
     size: u32,
     labels: Option<&str>,
+    bones: bool,
 ) -> Result<Image, Error> {
     if views.is_empty() {
         return Err(Error::new("choose at least one view to render"));
     }
-    if !SIZES.contains(&size) {
-        return Err(Error::new(format!(
-            "the size of a view must be from {} to {} pixels",
-            SIZES.start(),
-            SIZES.end()
-        )));
-    }
+    check_size(size)?;
     if let Some(name) = labels {
         project.part(name)?;
     }
 
     let surfaces = project.surfaces();
-    let bounds = Bounds::of(&surfaces);
-    let columns = (views.len() as f32).sqrt().ceil() as u32;
-    let rows = (views.len() as u32).div_ceil(columns);
+    let skeleton = if bones { &project.skeleton[..] } else { &[] };
+    let points: Vec<_> = surfaces
+        .iter()
+        .flat_map(|s| s.points.iter().copied())
+        .chain(skeleton.iter().map(|b| b.head))
+        .collect();
+    let bounds = Bounds::of(&points);
+    let tiles = views.iter().map(|view| {
+        let mut tile = draw(&surfaces, &points, &bounds, view.camera(), size, labels);
+        overlay::draw(&mut tile, skeleton);
+        tile.image
+    });
+    Ok(tiled(tiles.collect(), size))
+}
+
+/// Draws `frames` evenly spaced moments of a clip as square tiles of `size` pixels, row by
+/// row, and returns their times in seconds. All frames share one framing, so that what moves
+/// is seen to move. A looping clip's end is left out, being its start again.
+pub fn sheet(
+    project: &Project,
+    clip: &str,
+    view: View,
+    frames: u32,
+    size: u32,
+) -> Result<(Image, Vec<f32>), Error> {
+    let clip = project.clip(clip)?;
+    check_size(size)?;
+    if !FRAMES.contains(&frames) {
+        return Err(Error::new(format!(
+            "the number of frames must be from {} to {}",
+            FRAMES.start(),
+            FRAMES.end()
+        )));
+    }
+
+    let gaps = if clip.looping { frames } else { frames - 1 };
+    let times: Vec<f32> = (0..frames)
+        .map(|i| clip.length * i as f32 / gaps.max(1) as f32)
+        .collect();
+    let posed: Vec<_> = times
+        .iter()
+        .map(|&time| project.posed_surfaces(&clip.pose_at(time)))
+        .collect();
+    let points: Vec<_> = posed
+        .iter()
+        .flatten()
+        .flat_map(|s| s.points.iter().copied())
+        .collect();
+    let bounds = Bounds::of(&points);
+    let tiles = posed
+        .iter()
+        .map(|surfaces| draw(surfaces, &points, &bounds, view.camera(), size, None).image);
+    Ok((tiled(tiles.collect(), size), times))
+}
+
+fn check_size(size: u32) -> Result<(), Error> {
+    if SIZES.contains(&size) {
+        return Ok(());
+    }
+    Err(Error::new(format!(
+        "the size of a view must be from {} to {} pixels",
+        SIZES.start(),
+        SIZES.end()
+    )))
+}
+
+/// Square pictures of `size` pixels, row by row in a nearly square sheet.
+fn tiled(tiles: Vec<Image>, size: u32) -> Image {
+    let count = tiles.len() as u32;
+    let columns = (count as f32).sqrt().ceil() as u32;
+    let rows = count.div_ceil(columns);
     let step = size + 1;
     let mut sheet = Image::filled(columns * step - 1, rows * step - 1, SEPARATOR);
-    for (i, view) in views.iter().enumerate() {
-        let tile = draw(&surfaces, &bounds, view.camera(), size, labels);
-        let (left, top) = (i as u32 % columns * step, i as u32 / columns * step);
+    // Places left over look like empty views, not like thick separators.
+    for i in 0..columns * rows {
+        let tile = tiles.get(i as usize);
+        let (left, top) = (i % columns * step, i / columns * step);
         for y in 0..size {
             for x in 0..size {
-                sheet.set(left + x, top + y, tile.pixel(x, y));
+                let color = tile.map_or(BACKGROUND, |tile| tile.pixel(x, y));
+                sheet.set(left + x, top + y, color);
             }
         }
     }
-    // Places without a view look like empty views, not like thick separators.
-    for i in views.len() as u32..columns * rows {
-        for y in 0..size {
-            for x in 0..size {
-                sheet.set(i % columns * step + x, i / columns * step + y, BACKGROUND);
-            }
-        }
-    }
-    Ok(sheet)
+    sheet
 }
 
 fn draw(
     surfaces: &[Surface],
+    points: &[[f32; 3]],
     bounds: &Bounds,
     camera: Camera,
     size: u32,
     labels: Option<&str>,
-) -> Image {
-    let points = surfaces.iter().flat_map(|s| s.points.iter().copied());
+) -> Tile {
     let corners = bounds.corners();
-    let framed: Vec<_> = if surfaces.is_empty() {
-        corners.to_vec()
+    let framed = if points.is_empty() {
+        &corners[..]
     } else {
-        points.collect()
+        points
     };
-    let mut tile = Tile::new(camera, &framed, size, MARGIN, BACKGROUND);
+    let mut tile = Tile::new(camera, framed, size, MARGIN, BACKGROUND);
     for (index, surface) in surfaces.iter().enumerate() {
         tile.face(index, surface);
     }
@@ -191,7 +253,7 @@ fn draw(
     if let Some(part) = labels {
         labels::draw(&mut tile, surfaces, part);
     }
-    tile.image
+    tile
 }
 
 /// A square of grid lines on Y = 0, under and around the model.
@@ -224,8 +286,8 @@ struct Bounds {
 
 impl Bounds {
     /// An empty project gets a metre of room standing on the floor.
-    fn of(surfaces: &[Surface]) -> Self {
-        let mut points = surfaces.iter().flat_map(|s| &s.points);
+    fn of(points: &[[f32; 3]]) -> Self {
+        let mut points = points.iter();
         let Some(&first) = points.next() else {
             return Self {
                 min: [-0.5, 0.0, -0.5],
