@@ -1,9 +1,71 @@
-//! Changes to the keyframes of a clip.
+//! Keyframes of a clip and the poses between them.
 
-use crate::{Clip, Error, Keyframe};
+use std::collections::BTreeSet;
+
+use crate::{BonePose, Clip, Easing, Error, Keyframe, Pose};
 
 /// Times closer than this, in seconds, name the same keyframe.
 const SAME_TIME: f32 = 1e-3;
+
+impl Clip {
+    /// The pose `time` seconds into the clip. A looping clip repeats for any time; another
+    /// holds its first and last keyframes. The clip must be part of a valid project.
+    pub fn pose_at(&self, time: f32) -> Pose {
+        let time = if self.looping {
+            // Just below 0 the remainder can round up to the length itself.
+            let wrapped = time.rem_euclid(self.length);
+            if wrapped < self.length { wrapped } else { 0.0 }
+        } else {
+            time
+        };
+        let bones: BTreeSet<_> = self.keyframes.iter().flat_map(|k| k.pose.keys()).collect();
+        bones
+            .into_iter()
+            .map(|bone| (bone.clone(), self.bone_at(bone, time)))
+            .collect()
+    }
+
+    /// Only the keyframes that key the bone count. The bone must be keyed somewhere.
+    fn bone_at(&self, bone: &str, time: f32) -> BonePose {
+        let keys: Vec<(f32, Easing, BonePose)> = self
+            .keyframes
+            .iter()
+            .filter_map(|k| k.pose.get(bone).map(|&pose| (k.time, k.easing, pose)))
+            .collect();
+        let next = keys.partition_point(|key| key.0 <= time);
+        let (first, last) = (keys[0], keys[keys.len() - 1]);
+        // Around the seam of a loop the neighbour is at the other end, a length away.
+        let before = match next.checked_sub(1) {
+            Some(index) => Some(keys[index]),
+            None => self
+                .looping
+                .then_some((last.0 - self.length, last.1, last.2)),
+        };
+        let after = keys.get(next).copied().or_else(|| {
+            self.looping
+                .then_some((first.0 + self.length, first.1, first.2))
+        });
+        match (before, after) {
+            (Some((start, easing, from)), Some((end, _, to))) => {
+                let done = (time - start) / (end - start);
+                let weight = match easing {
+                    Easing::Linear => done,
+                    Easing::EaseInOut => done * done * (3.0 - 2.0 * done),
+                    Easing::Step => 0.0,
+                };
+                let mix = |a: [f32; 3], b: [f32; 3]| {
+                    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * weight)
+                };
+                BonePose {
+                    rotation: mix(from.rotation, to.rotation),
+                    translation: mix(from.translation, to.translation),
+                }
+            }
+            (Some(only), None) | (None, Some(only)) => only.2,
+            (None, None) => unreachable!("the bone is keyed"),
+        }
+    }
+}
 
 pub(crate) fn set_keyframe(clip: &mut Clip, key: Keyframe) {
     match find(clip, key.time) {

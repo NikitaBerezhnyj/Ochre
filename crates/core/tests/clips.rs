@@ -128,3 +128,126 @@ fn keyframe_commands_refuse_what_cannot_be() {
     let tail = key(0.5, "linear", &[("Tail", 1.0)]);
     assert!(refused(&mut editor, tail).contains("Hips"));
 }
+
+fn close(found: [f32; 3], expected: [f32; 3]) {
+    let off = (0..3).map(|a| (found[a] - expected[a]).abs());
+    assert!(
+        off.fold(0.0, f32::max) < 1e-4,
+        "{found:?} is not {expected:?}"
+    );
+}
+
+/// How far a bone is turned about X at each of the times.
+fn check(editor: &Editor, bone: &str, expected: &[(f32, f32)]) {
+    let clip = &editor.project().clips[0];
+    for &(time, x) in expected {
+        let pose = clip.pose_at(time);
+        let found = pose[bone].rotation;
+        assert!(
+            (found[0] - x).abs() < 1e-4,
+            "{bone} at {time} s: {} is not {x}",
+            found[0]
+        );
+    }
+}
+
+/// A walk clip with the given keyframes of the head.
+fn nods(looping: bool, easing: &str, keys: &[(f32, f32)]) -> Editor {
+    let mut editor = humanoid();
+    let mut commands = vec![json!({"type": "set_clip", "name": "walk", "loop": looping})];
+    commands.extend(
+        keys.iter()
+            .map(|&(time, x)| key(time, easing, &[("Head", x)])),
+    );
+    apply(&mut editor, Value::Array(commands));
+    editor
+}
+
+#[test]
+fn easing_shapes_the_way_to_the_next_keyframe() {
+    let keys = [(0.0, 0.0), (1.0, 80.0)];
+    let linear = nods(false, "linear", &keys);
+    check(&linear, "Head", &[(0.0, 0.0), (0.25, 20.0), (1.0, 80.0)]);
+    let eased = nods(false, "ease_in_out", &keys);
+    check(
+        &eased,
+        "Head",
+        &[(0.25, 12.5), (0.5, 40.0), (0.75, 67.5), (1.0, 80.0)],
+    );
+    let step = nods(false, "step", &keys);
+    check(&step, "Head", &[(0.25, 0.0), (0.999, 0.0), (1.0, 80.0)]);
+}
+
+#[test]
+fn a_clip_that_does_not_loop_holds_its_ends() {
+    let editor = nods(false, "linear", &[(0.25, 10.0), (0.75, 30.0)]);
+    check(
+        &editor,
+        "Head",
+        &[
+            (-1.0, 10.0),
+            (0.0, 10.0),
+            (0.5, 20.0),
+            (1.0, 30.0),
+            (5.0, 30.0),
+        ],
+    );
+}
+
+#[test]
+fn a_loop_goes_from_the_last_keyframe_to_the_first() {
+    let editor = nods(true, "linear", &[(0.2, 10.0), (0.6, 70.0)]);
+    // From 70 at 0.6 s to 10 at 1.2 s.
+    let seam = [(0.7, 60.0), (0.9, 40.0), (0.0, 30.0), (0.1, 20.0)];
+    check(&editor, "Head", &seam);
+    check(
+        &editor,
+        "Head",
+        &[(1.0, 30.0), (1.4, 40.0), (-0.1, 40.0), (2.9, 40.0)],
+    );
+    check(&editor, "Head", &[(-1e-9, 30.0)]);
+
+    let ends = nods(true, "linear", &[(0.0, 0.0), (1.0, 40.0)]);
+    check(
+        &ends,
+        "Head",
+        &[(0.0, 0.0), (0.5, 20.0), (1.0, 0.0), (1.5, 20.0)],
+    );
+    let end = nods(true, "linear", &[(1.0, 40.0)]);
+    check(&end, "Head", &[(0.0, 40.0), (0.5, 40.0)]);
+}
+
+#[test]
+fn each_bone_moves_between_the_keyframes_that_key_it() {
+    let mut editor = humanoid();
+    apply(
+        &mut editor,
+        json!([
+            key(0.0, "linear", &[("Head", 0.0), ("Neck", 10.0)]),
+            key(0.25, "step", &[("Neck", 20.0)]),
+            key(0.5, "linear", &[("Head", 40.0)]),
+        ]),
+    );
+    check(&editor, "Head", &[(0.25, 20.0), (0.75, 20.0)]);
+    // Held from 0.25 s, all the way round to the neck's first keyframe.
+    check(&editor, "Neck", &[(0.125, 15.0), (0.5, 20.0), (0.99, 20.0)]);
+    let pose = editor.project().clips[0].pose_at(0.3);
+    assert_eq!(pose.keys().collect::<Vec<_>>(), ["Head", "Neck"]);
+    assert!(humanoid().project().clips[0].pose_at(0.3).is_empty());
+}
+
+#[test]
+fn a_movement_between_keyframes_is_sampled_too() {
+    let mut editor = humanoid();
+    let pose = |y: f32| json!({"Hips": {"translation": [0.0, y, 0.0]}});
+    apply(
+        &mut editor,
+        json!([
+            {"type": "set_keyframe", "clip": "walk", "time": 0.0, "pose": pose(0.0)},
+            {"type": "set_keyframe", "clip": "walk", "time": 0.5, "pose": pose(0.2)},
+        ]),
+    );
+    let pose = editor.project().clips[0].pose_at(0.75);
+    close(pose["Hips"].translation, [0.0, 0.1, 0.0]);
+    close(pose["Hips"].rotation, [0.0; 3]);
+}
