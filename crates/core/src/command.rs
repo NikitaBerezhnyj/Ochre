@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 
+use crate::mesh_ops;
 use crate::shapes::{self, Mesh};
-use crate::{Error, Face, Material, Part, Project, Transform};
+use crate::{Error, Face, Faces, Material, Part, Project, Transform};
 
 /// One change to a project. Materials, parts and bones are referred to by name.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -140,6 +141,39 @@ pub enum Command {
         name: String,
         material: String,
     },
+    /// Moves, turns and resizes faces around their middle, in the part's own axes.
+    /// Neighbouring faces stretch to follow.
+    TransformFaces {
+        name: String,
+        faces: Faces,
+        #[serde(default)]
+        translation: [f32; 3],
+        /// Degrees about X, then Y, then Z.
+        #[serde(default)]
+        rotation: [f32; 3],
+        #[serde(default = "default_scale")]
+        scale: [f32; 3],
+    },
+    /// Like `transform_faces`, for vertices given by their index in the part.
+    TransformVertices {
+        name: String,
+        vertices: Vec<usize>,
+        #[serde(default)]
+        translation: [f32; 3],
+        /// Degrees about X, then Y, then Z.
+        #[serde(default)]
+        rotation: [f32; 3],
+        #[serde(default = "default_scale")]
+        scale: [f32; 3],
+    },
+    DeleteFaces {
+        name: String,
+        faces: Faces,
+    },
+}
+
+fn default_scale() -> [f32; 3] {
+    [1.0; 3]
 }
 
 fn default_roughness() -> f32 {
@@ -295,6 +329,29 @@ impl Command {
                 transform.scale = scale.unwrap_or(transform.scale);
             }
             Self::SetPartMaterial { name, material } => part(project, &name)?.material = material,
+            Self::TransformFaces {
+                name,
+                faces,
+                translation,
+                rotation,
+                scale,
+            } => {
+                let part = part(project, &name)?;
+                mesh_ops::transform_faces(part, &faces, translation, rotation, scale)?;
+            }
+            Self::TransformVertices {
+                name,
+                vertices,
+                translation,
+                rotation,
+                scale,
+            } => {
+                let part = part(project, &name)?;
+                mesh_ops::transform_vertices(part, &vertices, translation, rotation, scale)?;
+            }
+            Self::DeleteFaces { name, faces } => {
+                mesh_ops::delete_faces(part(project, &name)?, &faces)?;
+            }
         }
         Ok(())
     }

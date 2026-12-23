@@ -1,0 +1,220 @@
+//! Edits to the mesh of one part, all in the part's own axes and units.
+
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Error, Face, Part};
+
+type Vector = [f32; 3];
+
+/// How far apart two nearly equal alignments can be and still count as a tie.
+const TIE: f32 = 1e-4;
+
+/// Face ids, or a direction that picks every face looking that way.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(
+    untagged,
+    expecting = "faces must be a list of face ids or one of \"+x\", \"-x\", \"+y\", \"-y\", \"+z\", \"-z\""
+)]
+pub enum Faces {
+    Ids(Vec<u32>),
+    Direction(Direction),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Direction {
+    #[serde(rename = "+x")]
+    PlusX,
+    #[serde(rename = "-x")]
+    MinusX,
+    #[serde(rename = "+y")]
+    PlusY,
+    #[serde(rename = "-y")]
+    MinusY,
+    #[serde(rename = "+z")]
+    PlusZ,
+    #[serde(rename = "-z")]
+    MinusZ,
+}
+
+/// Indices into `part.faces`, in that order.
+fn select(part: &Part, faces: &Faces) -> Result<Vec<usize>, Error> {
+    let selected: Vec<usize> = match faces {
+        Faces::Ids(ids) => {
+            if let Some(id) = ids
+                .iter()
+                .find(|&&id| part.faces.iter().all(|f| f.id != id))
+            {
+                return Err(Error::new(format!("part '{}' has no face {id}", part.name)));
+            }
+            let ids: HashSet<_> = ids.iter().collect();
+            (0..part.faces.len())
+                .filter(|&i| ids.contains(&part.faces[i].id))
+                .collect()
+        }
+        &Faces::Direction(direction) => {
+            let (axis, sign) = match direction {
+                Direction::PlusX => (0, 1.0),
+                Direction::MinusX => (0, -1.0),
+                Direction::PlusY => (1, 1.0),
+                Direction::MinusY => (1, -1.0),
+                Direction::PlusZ => (2, 1.0),
+                Direction::MinusZ => (2, -1.0),
+            };
+            (0..part.faces.len())
+                .filter(|&i| {
+                    let n = unit(normal(&points(part, &part.faces[i].vertices)));
+                    let best = n.iter().fold(0.0, |best: f32, c| best.max(c.abs()));
+                    best > 0.0 && n[axis] * sign >= best - TIE
+                })
+                .collect()
+        }
+    };
+    if selected.is_empty() {
+        return Err(Error::new(format!(
+            "no faces of part '{}' are selected",
+            part.name
+        )));
+    }
+    Ok(selected)
+}
+
+pub(crate) fn transform_faces(
+    part: &mut Part,
+    faces: &Faces,
+    translation: Vector,
+    rotation: Vector,
+    scale: Vector,
+) -> Result<(), Error> {
+    let vertices: Vec<usize> = select(part, faces)?
+        .into_iter()
+        .flat_map(|i| part.faces[i].vertices.clone())
+        .collect();
+    transform_vertices(part, &vertices, translation, rotation, scale)
+}
+
+/// Scales, then turns about X, Y and Z around the middle of the vertices, then moves.
+pub(crate) fn transform_vertices(
+    part: &mut Part,
+    vertices: &[usize],
+    translation: Vector,
+    rotation: Vector,
+    scale: Vector,
+) -> Result<(), Error> {
+    if vertices.is_empty() {
+        return Err(Error::new("no vertices are selected"));
+    }
+    if let Some(v) = vertices.iter().find(|&&v| v >= part.vertices.len()) {
+        return Err(Error::new(format!(
+            "part '{}' has no vertex {v}",
+            part.name
+        )));
+    }
+    if scale.iter().any(|&s| s < 0.0) {
+        return Err(Error::new(
+            "scale cannot be negative, it would turn faces inside out; use mirror_part to mirror",
+        ));
+    }
+    let mut vertices = vertices.to_vec();
+    vertices.sort_unstable();
+    vertices.dedup();
+    let middle = mean(&points(part, &vertices));
+    let had_area: Vec<bool> = part.faces.iter().map(|f| has_area(part, f)).collect();
+    for &v in &vertices {
+        let mut p: Vector = std::array::from_fn(|a| (part.vertices[v][a] - middle[a]) * scale[a]);
+        // Each turn is in the plane of the two axes following its own.
+        for (axis, degrees) in rotation.into_iter().enumerate() {
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
+            (p[a], p[b]) = (p[a] * cos - p[b] * sin, p[a] * sin + p[b] * cos);
+        }
+        part.vertices[v] = std::array::from_fn(|a| p[a] + middle[a] + translation[a]);
+    }
+    if part
+        .faces
+        .iter()
+        .zip(had_area)
+        .any(|(f, had)| had && !has_area(part, f))
+    {
+        return Err(Error::new("this would flatten a face to nothing"));
+    }
+    Ok(())
+}
+
+pub(crate) fn delete_faces(part: &mut Part, faces: &Faces) -> Result<(), Error> {
+    let selected = select(part, faces)?;
+    if selected.len() == part.faces.len() {
+        return Err(Error::new(format!(
+            "this would delete every face of part '{}'; use delete_part instead",
+            part.name
+        )));
+    }
+    let ids: HashSet<u32> = selected.iter().map(|&i| part.faces[i].id).collect();
+    part.faces.retain(|f| !ids.contains(&f.id));
+    drop_unused_vertices(part);
+    Ok(())
+}
+
+fn drop_unused_vertices(part: &mut Part) {
+    let used: HashSet<usize> = part
+        .faces
+        .iter()
+        .flat_map(|f| f.vertices.iter().copied())
+        .collect();
+    let mut new_index = vec![0; part.vertices.len()];
+    let mut kept = Vec::new();
+    for (old, &position) in part.vertices.iter().enumerate() {
+        if used.contains(&old) {
+            new_index[old] = kept.len();
+            kept.push(position);
+        }
+    }
+    part.vertices = kept;
+    for v in part.faces.iter_mut().flat_map(|f| &mut f.vertices) {
+        *v = new_index[*v];
+    }
+}
+
+fn points(part: &Part, vertices: &[usize]) -> Vec<Vector> {
+    vertices.iter().map(|&v| part.vertices[v]).collect()
+}
+
+fn has_area(part: &Part, face: &Face) -> bool {
+    length(normal(&points(part, &face.vertices))) > 1e-10
+}
+
+/// Newell's method: points out of the counter-clockwise side, twice the area long.
+fn normal(points: &[Vector]) -> Vector {
+    let mut n = [0.0; 3];
+    for (i, a) in points.iter().enumerate() {
+        let b = points[(i + 1) % points.len()];
+        n[0] += (a[1] - b[1]) * (a[2] + b[2]);
+        n[1] += (a[2] - b[2]) * (a[0] + b[0]);
+        n[2] += (a[0] - b[0]) * (a[1] + b[1]);
+    }
+    n
+}
+
+fn mean(points: &[Vector]) -> Vector {
+    let sum = points.iter().fold([0.0; 3], |sum, &p| add(sum, p));
+    sum.map(|c| c / points.len() as f32)
+}
+
+fn add(a: Vector, b: Vector) -> Vector {
+    std::array::from_fn(|i| a[i] + b[i])
+}
+
+fn length(a: Vector) -> f32 {
+    a.iter().map(|c| c * c).sum::<f32>().sqrt()
+}
+
+/// Zero stays zero.
+fn unit(a: Vector) -> Vector {
+    let length = length(a);
+    if length > 0.0 {
+        a.map(|c| c / length)
+    } else {
+        a
+    }
+}

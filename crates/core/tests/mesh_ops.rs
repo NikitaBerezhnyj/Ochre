@@ -1,0 +1,231 @@
+use std::collections::{HashMap, HashSet};
+
+use ochre_core::{Command, Editor, Part};
+use serde_json::{Value, json};
+
+type Vector = [f32; 3];
+
+fn command(value: Value) -> Command {
+    serde_json::from_value(value).unwrap()
+}
+
+fn editor_with(kind: &str, mut shape: Value) -> Editor {
+    let mut editor = Editor::default();
+    shape["type"] = kind.into();
+    shape["name"] = "shape".into();
+    shape["material"] = "skin".into();
+    let skin = json!({"type": "add_material", "name": "skin", "color": [1, 1, 1]});
+    editor
+        .apply_batch(&[command(skin), command(shape)])
+        .unwrap();
+    editor
+}
+
+/// A box of side 2 around the origin. Its face ids are +x 0, -x 1, +y 2, -y 3, +z 4, -z 5.
+fn cube() -> Editor {
+    editor_with("add_box", json!({"size": [2, 2, 2]}))
+}
+
+fn apply(editor: &mut Editor, mut value: Value) -> Part {
+    value["name"] = "shape".into();
+    editor.apply(&command(value)).unwrap();
+    editor.project().parts[0].clone()
+}
+
+fn refused(editor: &mut Editor, mut value: Value, expected: &str) {
+    value["name"] = "shape".into();
+    let before = editor.project().clone();
+    let error = editor
+        .apply(&command(value.clone()))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains(expected), "{value}: {error}");
+    assert_eq!(editor.project(), &before);
+}
+
+fn points(part: &Part, id: u32) -> Vec<Vector> {
+    let face = part.faces.iter().find(|f| f.id == id).unwrap();
+    face.vertices.iter().map(|&v| part.vertices[v]).collect()
+}
+
+/// The same corners in the same cyclic order.
+fn assert_face(part: &Part, id: u32, expected: &[Vector]) {
+    let actual = points(part, id);
+    let n = expected.len();
+    let close = |a: Vector, b: Vector| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-5);
+    assert!(
+        actual.len() == n
+            && (0..n).any(|s| (0..n).all(|i| close(actual[(i + s) % n], expected[i]))),
+        "face {id}: {actual:?} is not {expected:?}"
+    );
+}
+
+fn assert_untouched(before: &Part, after: &Part, ids: &[u32]) {
+    for &id in ids {
+        assert_eq!(points(before, id), points(after, id), "face {id}");
+    }
+}
+
+fn assert_all_vertices_used(part: &Part) {
+    let used: HashSet<usize> = part.faces.iter().flat_map(|f| f.vertices.clone()).collect();
+    assert_eq!(used.len(), part.vertices.len());
+}
+
+/// Every edge is walked once each way and the faces enclose the expected volume.
+fn assert_closed(part: &Part, volume: f32) {
+    assert_all_vertices_used(part);
+    let mut edges = HashMap::new();
+    let mut six_volumes = 0.0;
+    for face in &part.faces {
+        let v = &face.vertices;
+        for i in 0..v.len() {
+            *edges.entry((v[i], v[(i + 1) % v.len()])).or_insert(0) += 1;
+        }
+        let a = part.vertices[v[0]];
+        for pair in v[1..].windows(2) {
+            let (b, c) = (part.vertices[pair[0]], part.vertices[pair[1]]);
+            six_volumes += a[0] * (b[1] * c[2] - b[2] * c[1])
+                + a[1] * (b[2] * c[0] - b[0] * c[2])
+                + a[2] * (b[0] * c[1] - b[1] * c[0]);
+        }
+    }
+    for (&(a, b), &count) in &edges {
+        assert_eq!((count, edges.get(&(b, a))), (1, Some(&1)), "edge {a}-{b}");
+    }
+    let actual = six_volumes / 6.0;
+    assert!(
+        (actual - volume).abs() < 1e-4,
+        "volume {actual}, not {volume}"
+    );
+}
+
+#[test]
+fn moving_a_face_stretches_its_neighbours() {
+    let mut editor = cube();
+    let before = editor.project().parts[0].clone();
+    let part = apply(
+        &mut editor,
+        json!({"type": "transform_faces", "faces": "+y", "translation": [0, 1, 0]}),
+    );
+    assert_face(
+        &part,
+        2,
+        &[[-1., 2., -1.], [-1., 2., 1.], [1., 2., 1.], [1., 2., -1.]],
+    );
+    assert_untouched(&before, &part, &[3]);
+    assert_closed(&part, 12.0);
+}
+
+#[test]
+fn faces_turn_and_scale_around_their_middle() {
+    let mut editor = cube();
+    let part = apply(
+        &mut editor,
+        json!({"type": "transform_faces", "faces": [2], "scale": [0.5, 1, 0.5]}),
+    );
+    assert_face(
+        &part,
+        2,
+        &[
+            [-0.5, 1., -0.5],
+            [-0.5, 1., 0.5],
+            [0.5, 1., 0.5],
+            [0.5, 1., -0.5],
+        ],
+    );
+    // A frustum: height 2, ends of side 2 and 1.
+    assert_closed(&part, 14.0 / 3.0);
+
+    let mut editor = cube();
+    let part = apply(
+        &mut editor,
+        json!({"type": "transform_faces", "faces": [2], "rotation": [0, 90, 0]}),
+    );
+    assert_face(
+        &part,
+        2,
+        &[[-1., 1., 1.], [1., 1., 1.], [1., 1., -1.], [-1., 1., -1.]],
+    );
+}
+
+#[test]
+fn vertices_turn_about_x_then_y_then_z() {
+    let mut editor = cube();
+    // Vertex 7 is (1, 1, 1) and vertex 0 is (-1, -1, -1), so the middle is the origin.
+    let part = apply(
+        &mut editor,
+        json!({"type": "transform_vertices", "vertices": [0, 7, 7], "rotation": [90, 90, 0]}),
+    );
+    // X takes (1, 1, 1) to (1, -1, 1), then Y takes that to (1, -1, -1).
+    let moved = part.vertices[7];
+    assert!(
+        (0..3).all(|a| (moved[a] - [1., -1., -1.][a]).abs() < 1e-5),
+        "{moved:?}"
+    );
+    assert_eq!(part.vertices[1], [1.0, -1.0, -1.0]);
+}
+
+#[test]
+fn a_direction_picks_every_face_nearest_to_it() {
+    let prism = json!({"radius": 1, "height": 2, "segments": 4});
+    let mut editor = editor_with("add_cylinder", prism);
+    let before = editor.project().parts[0].clone();
+    // The sides sit at 45 degrees, so two of them are as near to +x as to +z or -z.
+    let part = apply(&mut editor, json!({"type": "delete_faces", "faces": "+x"}));
+    assert_eq!(before.faces.len() - part.faces.len(), 2);
+}
+
+#[test]
+fn deleting_faces_leaves_the_rest_and_drops_loose_vertices() {
+    let mut editor = cube();
+    let before = editor.project().parts[0].clone();
+    let part = apply(
+        &mut editor,
+        json!({"type": "delete_faces", "faces": [2, 2]}),
+    );
+    assert_eq!(part.faces.len(), 5);
+    assert_untouched(&before, &part, &[0, 1, 3, 4, 5]);
+    assert_eq!(part.next_face_id, 6);
+    let part = apply(
+        &mut editor,
+        json!({"type": "delete_faces", "faces": [0, 1, 4]}),
+    );
+    assert_untouched(&before, &part, &[3, 5]);
+    assert_eq!(part.vertices.len(), 6);
+    assert_all_vertices_used(&part);
+}
+
+#[test]
+fn impossible_edits_are_refused() {
+    let mut editor = cube();
+    let cases = [
+        (json!({"type": "delete_faces", "faces": [9]}), "no face 9"),
+        (json!({"type": "delete_faces", "faces": []}), "no faces"),
+        (
+            json!({"type": "delete_faces", "faces": [0, 1, 2, 3, 4, 5]}),
+            "delete_part",
+        ),
+        (
+            json!({"type": "transform_vertices", "vertices": [8]}),
+            "no vertex 8",
+        ),
+        (
+            json!({"type": "transform_vertices", "vertices": []}),
+            "no vertices",
+        ),
+        (
+            json!({"type": "transform_faces", "faces": "+y", "scale": [-1, 1, 1]}),
+            "negative",
+        ),
+        (
+            json!({"type": "transform_faces", "faces": "+y", "scale": [0, 0, 0]}),
+            "flatten",
+        ),
+    ];
+    for (value, expected) in cases {
+        refused(&mut editor, value, expected);
+    }
+    let typo = json!({"type": "delete_faces", "name": "shape", "faces": "up"});
+    let error = serde_json::from_value::<Command>(typo).unwrap_err();
+    assert!(error.to_string().contains("\"+y\""), "{error}");
+}
