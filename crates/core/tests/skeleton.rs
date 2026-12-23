@@ -313,7 +313,7 @@ fn a_child_turns_about_the_axes_of_its_turned_parent() {
 #[test]
 fn a_rotation_goes_about_x_then_y_then_z() {
     let project = fleshed();
-    // Down, forward about X, to the left about Y, which Z leaves lying flat.
+    // Hanging down, then forward about X, to the left about Y and straight up about Z.
     let pose = turned(&[("shoulder", [-90.0, 90.0, 90.0])]);
     close(middle(&project, &pose, "upper"), [0.0, 2.5, 0.0]);
 }

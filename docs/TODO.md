@@ -43,7 +43,7 @@
 
 ## feat: animation
 
-- [ ] feat: add skeletons and binding parts to bones
+- [x] feat: add skeletons and binding parts to bones
   - Do: bone commands (add, move, delete, rename, preset `humanoid` and `quadruped` at a given height), bind a part to a bone, pose evaluation in `ochre-core` following the conventions in docs/SPEC.md, bone overlay in the renderer.
   - Done when: rotating a bone moves its parts and descendants to the expected coordinates.
   - Check: `cargo test -p ochre-core --test skeleton`
