@@ -9,7 +9,7 @@
 
 ## feat: project model
 
-- [ ] feat: define the project model, commands and undo
+- [x] feat: define the project model, commands and undo
   - Do: in `ochre-core`: `Project` (version, materials, parts, skeleton, clips), JSON save and load that rejects dangling references with a clear error, a serde-tagged `Command` enum and an editor with `apply`, `apply_batch` (all or nothing, one undo step), `undo`, `redo`. Commands for materials and parts (add from explicit vertices and faces, rename, delete, duplicate, set transform and material). Skeleton and clip commands come later. Snapshot undo.
   - Done when: a project round-trips, commands undo and redo, a failing batch changes nothing.
   - Check: `cargo test -p ochre-core --test model`
