@@ -5,7 +5,7 @@ mod document;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
-use document::{Document, View};
+use document::{Document, PartView, View};
 use ochre_core::{Command, Error};
 use tauri::State;
 
@@ -39,8 +39,22 @@ fn export(document: Open, path: PathBuf) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn apply(document: Open, command: Command) -> Result<View, String> {
-    change(&document, |d| d.apply(&command))
+fn apply(document: Open, commands: Vec<Command>) -> Result<View, String> {
+    change(&document, |d| d.apply(&commands))
+}
+
+#[tauri::command]
+fn preview(document: Open, commands: Vec<Command>) -> Result<Vec<PartView>, String> {
+    lock(&document)
+        .preview(&commands)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn pull_axis(document: Open, part: String, faces: Vec<u32>, face: u32) -> Result<[f32; 3], String> {
+    lock(&document)
+        .pull_axis(&part, faces, face)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -81,6 +95,8 @@ fn main() {
             save,
             export,
             apply,
+            preview,
+            pull_axis,
             undo,
             redo
         ])

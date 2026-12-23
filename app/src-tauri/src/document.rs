@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use ochre_core::{Command, Editor, Error, Project};
+use ochre_core::{Command, Editor, Error, Faces, Project};
 use serde::Serialize;
 
 #[derive(Default)]
@@ -21,19 +21,31 @@ pub struct View {
     can_undo: bool,
     can_redo: bool,
     parts: Vec<PartView>,
+    materials: Vec<MaterialView>,
+    bones: Vec<String>,
 }
 
 #[derive(Serialize)]
-struct PartView {
+struct MaterialView {
+    name: String,
+    color: [f32; 3],
+}
+
+#[derive(Serialize)]
+pub struct PartView {
     name: String,
     material: String,
     color: [f32; 3],
     position: [f32; 3],
+    rotation: [f32; 3],
+    scale: [f32; 3],
     bone: Option<String>,
     /// Three corners of three numbers per triangle, in model space.
     positions: Vec<f32>,
     /// One per corner, so that faces are shaded flat.
     normals: Vec<f32>,
+    /// The face id of each triangle.
+    faces: Vec<u32>,
 }
 
 impl Document {
@@ -63,8 +75,38 @@ impl Document {
         ochre_export::export(self.editor.project(), path)
     }
 
-    pub fn apply(&mut self, command: &Command) -> Result<(), Error> {
-        self.editor.apply(command)
+    /// Applies the commands as one undo step.
+    pub fn apply(&mut self, commands: &[Command]) -> Result<(), Error> {
+        run(&mut self.editor, commands)
+    }
+
+    /// The parts as they would be after the commands, which are not applied.
+    pub fn preview(&self, commands: &[Command]) -> Result<Vec<PartView>, Error> {
+        let mut editor = Editor::new(self.editor.project().clone())?;
+        run(&mut editor, commands)?;
+        Ok(parts(editor.project()))
+    }
+
+    /// How far the middle of `face` moves in model space when `faces` are pulled out by 1.
+    pub fn pull_axis(&self, name: &str, faces: Vec<u32>, face: u32) -> Result<[f32; 3], Error> {
+        let mut editor = Editor::new(self.editor.project().clone())?;
+        editor.apply(&Command::ExtrudeFaces {
+            name: name.to_owned(),
+            faces: Faces::Ids(faces),
+            distance: 1.0,
+        })?;
+        let middle = |project: &Project| {
+            let surfaces = project.surfaces();
+            let surface = surfaces.iter().find(|s| s.part == name && s.face == face);
+            let points = &surface
+                .ok_or_else(|| Error::new("that face is gone"))?
+                .points;
+            Ok::<[f32; 3], Error>(std::array::from_fn(|a| {
+                points.iter().map(|p| p[a]).sum::<f32>() / points.len() as f32
+            }))
+        };
+        let (from, to) = (middle(self.editor.project())?, middle(editor.project())?);
+        Ok(std::array::from_fn(|a| to[a] - from[a]))
     }
 
     pub fn undo(&mut self) {
@@ -77,54 +119,119 @@ impl Document {
 
     pub fn view(&self) -> View {
         let project = self.editor.project();
-        let surfaces = project.surfaces();
-        let parts = project.parts.iter().map(|part| {
-            let material = project.materials.iter().find(|m| m.name == part.material);
-            let mut positions = Vec::new();
-            let mut normals = Vec::new();
-            for surface in surfaces.iter().filter(|s| s.part == part.name) {
-                for &corner in surface.triangles.iter().flatten() {
-                    positions.extend(surface.points[corner]);
-                    normals.extend(surface.normal);
-                }
-            }
-            PartView {
-                name: part.name.clone(),
-                material: part.material.clone(),
-                color: material
-                    .expect("a valid project has every material it names")
-                    .color,
-                position: part.transform.position,
-                bone: part.bone.clone(),
-                positions,
-                normals,
-            }
-        });
         View {
             path: self.path.clone(),
             unsaved: project != &self.saved,
             can_undo: self.editor.can_undo(),
             can_redo: self.editor.can_redo(),
-            parts: parts.collect(),
+            parts: parts(project),
+            materials: project
+                .materials
+                .iter()
+                .map(|m| MaterialView {
+                    name: m.name.clone(),
+                    color: m.color,
+                })
+                .collect(),
+            bones: project.skeleton.iter().map(|b| b.name.clone()).collect(),
         }
     }
+}
+
+/// A single command keeps its error free of its place in a batch.
+fn run(editor: &mut Editor, commands: &[Command]) -> Result<(), Error> {
+    match commands {
+        [command] => editor.apply(command),
+        _ => editor.apply_batch(commands),
+    }
+}
+
+fn parts(project: &Project) -> Vec<PartView> {
+    let surfaces = project.surfaces();
+    let parts = project.parts.iter().map(|part| {
+        let material = project.materials.iter().find(|m| m.name == part.material);
+        let mut positions = Vec::new();
+        let mut normals = Vec::new();
+        let mut faces = Vec::new();
+        for surface in surfaces.iter().filter(|s| s.part == part.name) {
+            for triangle in &surface.triangles {
+                faces.push(surface.face);
+                for &corner in triangle {
+                    positions.extend(surface.points[corner]);
+                    normals.extend(surface.normal);
+                }
+            }
+        }
+        PartView {
+            name: part.name.clone(),
+            material: part.material.clone(),
+            color: material
+                .expect("a valid project has every material it names")
+                .color,
+            position: part.transform.position,
+            rotation: part.transform.rotation,
+            scale: part.transform.scale,
+            bone: part.bone.clone(),
+            positions,
+            normals,
+            faces,
+        }
+    });
+    parts.collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn commands(json: &str) -> Vec<Command> {
+        serde_json::from_str(json).unwrap()
+    }
+
     fn boxed() -> Document {
         let mut document = Document::default();
         for command in [
-            r#"{"type":"add_material","name":"Skin","color":[1,0.5,0]}"#,
-            r#"{"type":"add_box","name":"Body","material":"Skin","size":[1,1,1]}"#,
+            r#"[{"type":"add_material","name":"Skin","color":[1,0.5,0]}]"#,
+            r#"[{"type":"add_box","name":"Body","material":"Skin","size":[1,1,1]}]"#,
         ] {
-            document
-                .apply(&serde_json::from_str(command).unwrap())
-                .unwrap();
+            document.apply(&commands(command)).unwrap();
         }
         document
+    }
+
+    #[test]
+    fn a_batch_is_one_step_and_a_preview_changes_nothing() {
+        let mut document = boxed();
+        let copy = commands(
+            r#"[{"type":"duplicate_part","name":"Body","new_name":"Arm"},
+                {"type":"set_part_transform","name":"Arm","position":[2,0,0]}]"#,
+        );
+        assert_eq!(
+            document.preview(&copy).unwrap()[1].position,
+            [2.0, 0.0, 0.0]
+        );
+        assert_eq!(document.view().parts.len(), 1);
+
+        document.apply(&copy).unwrap();
+        assert_eq!(document.view().parts.len(), 2);
+        document.undo();
+        assert_eq!(document.view().parts.len(), 1);
+        assert!(document.view().can_redo);
+    }
+
+    #[test]
+    fn the_pull_axis_follows_the_turn_and_size_of_the_part() {
+        let mut document = boxed();
+        document
+            .apply(&commands(
+                r#"[{"type":"set_part_transform","name":"Body","rotation":[0,0,90],"scale":[1,3,1]}]"#,
+            ))
+            .unwrap();
+        // Face 2 is the +y side of a box, which this turn points towards -x.
+        let axis = document.pull_axis("Body", vec![2], 2).unwrap();
+        for (got, expected) in axis.into_iter().zip([-3.0, 0.0, 0.0]) {
+            assert!((got - expected).abs() < 1e-4, "{axis:?}");
+        }
     }
 
     #[test]
