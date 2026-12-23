@@ -1,0 +1,138 @@
+# Compares model.glb, as Godot loads it, with expected.json.
+extends SceneTree
+
+var failed := false
+
+
+func expect(ok: bool, what: String) -> void:
+	if not ok:
+		failed = true
+		printerr("ochre: ", what)
+
+
+func _initialize() -> void:
+	var expected: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://expected.json"))
+	var packed := load("res://model.glb") as PackedScene
+	var document := GLTFDocument.new()
+	var state := GLTFState.new()
+	if packed == null or document.append_from_file("res://model.glb", state) != OK:
+		printerr("ochre: model.glb did not load")
+		quit(1)
+		return
+	# The editor's import thins out keyframes and rounds off their corners, so exact poses
+	# are compared in the scene read straight from the file, keeping the tracks of bones
+	# that stay at rest (the last argument).
+	await check(packed.instantiate(), expected, false)
+	await check(document.generate_scene(state, 30.0, false, false), expected, true)
+	if failed:
+		quit(1)
+		return
+	print("ochre: all checks passed")
+	quit()
+
+
+func check(scene: Node, expected: Dictionary, exact: bool) -> void:
+	root.add_child(scene)
+	# Global transforms exist only once the tree has started.
+	await process_frame
+
+	var skeletons := scene.find_children("*", "Skeleton3D", true, false)
+	var bones: Array = expected.bones
+	expect(skeletons.size() == (0 if bones.is_empty() else 1), "skeletons: %d" % skeletons.size())
+	var skeleton: Skeleton3D = skeletons[0] if skeletons.size() == 1 else null
+	if skeleton != null:
+		var names := []
+		for i in skeleton.get_bone_count():
+			names.append(skeleton.get_bone_name(i))
+		names.sort()
+		var wanted := bones.duplicate()
+		wanted.sort()
+		expect(names == wanted, "bones: %s" % [names])
+
+	var meshes := scene.find_children("*", "MeshInstance3D", true, false)
+	var triangles := 0
+	var surfaces := 0
+	var materials := {}
+	for instance: MeshInstance3D in meshes:
+		for s in instance.mesh.get_surface_count():
+			surfaces += 1
+			triangles += instance.mesh.surface_get_arrays(s)[Mesh.ARRAY_INDEX].size() / 3
+			var material := instance.mesh.surface_get_material(s) as BaseMaterial3D
+			materials[material.resource_name] = material.albedo_color
+	expect(triangles == int(expected.triangles), "triangles: %d" % triangles)
+	expect(surfaces == int(expected.surfaces), "surfaces: %d" % surfaces)
+	expect(materials.size() == expected.materials.size(), "materials: %s" % [materials])
+	for name: String in expected.materials:
+		var c: Array = expected.materials[name]
+		var found: Color = materials.get(name, Color.BLACK)
+		expect(found.is_equal_approx(Color(c[0], c[1], c[2])), "%s is %s" % [name, found])
+
+	var players := scene.find_children("*", "AnimationPlayer", true, false)
+	var player: AnimationPlayer = players[0] if players.size() == 1 else null
+	var clips := []
+	if player != null:
+		clips = Array(player.get_animation_list())
+	clips.sort()
+	var wanted_clips: Array = expected.clips.keys()
+	wanted_clips.sort()
+	expect(clips == wanted_clips, "clips: %s" % [clips])
+
+	# What follows needs the bones and clips to be there.
+	if failed:
+		scene.free()
+		return
+
+	for clip: String in expected.clips:
+		var length := player.get_animation(clip).length
+		expect(absf(length - expected.clips[clip]) < 0.001, "%s lasts %f s" % [clip, length])
+
+	var seen := []
+	for pose: Dictionary in expected.poses:
+		player.play(pose.clip)
+		player.seek(pose.time, true)
+		var at := "%s at %s s" % [pose.clip, pose.time]
+		if exact:
+			for i in bones.size():
+				var bone := skeleton.find_bone(bones[i])
+				var head: Vector3 = skeleton.global_transform * skeleton.get_bone_global_pose(bone).origin
+				expect(head.distance_to(vector(pose.heads[i])) < 0.002, "%s: %s is at %s, not %s" % [at, bones[i], head, pose.heads[i]])
+			var box := posed_box(meshes, skeleton)
+			expect(box.position.distance_to(vector(pose.bounds[0])) < 0.002, "%s: low corner %s, not %s" % [at, box.position, pose.bounds[0]])
+			expect(box.end.distance_to(vector(pose.bounds[1])) < 0.002, "%s: high corner %s, not %s" % [at, box.end, pose.bounds[1]])
+		var rotations := []
+		for i in skeleton.get_bone_count():
+			rotations.append(skeleton.get_bone_pose_rotation(i))
+		seen.append(rotations)
+	if seen.size() > 1:
+		expect(seen[0] != seen[1], "the pose is the same at two times")
+	scene.free()
+
+
+func vector(v: Array) -> Vector3:
+	return Vector3(v[0], v[1], v[2])
+
+
+# The box around every vertex, skinned here as the graphics card would do it.
+func posed_box(meshes: Array, skeleton: Skeleton3D) -> AABB:
+	var box := AABB()
+	var first := true
+	for instance: MeshInstance3D in meshes:
+		for s in instance.mesh.get_surface_count():
+			var arrays := instance.mesh.surface_get_arrays(s)
+			var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var joints = arrays[Mesh.ARRAY_BONES]
+			for v in points.size():
+				var point := instance.global_transform * points[v]
+				if instance.skin != null:
+					# Weights are all on the first of the four joints.
+					var bind: int = joints[v * (joints.size() / points.size())]
+					var bone := instance.skin.get_bind_bone(bind)
+					if bone < 0:
+						bone = skeleton.find_bone(instance.skin.get_bind_name(bind))
+					point = skeleton.global_transform * skeleton.get_bone_global_pose(bone) * instance.skin.get_bind_pose(bind) * points[v]
+				if first:
+					box = AABB(point, Vector3.ZERO)
+					first = false
+				else:
+					box = box.expand(point)
+	return box
