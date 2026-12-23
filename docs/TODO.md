@@ -14,7 +14,7 @@
   - Done when: a project round-trips, commands undo and redo, a failing batch changes nothing.
   - Check: `cargo test -p ochre-core --test model`
 
-- [ ] feat: add the shapes
+- [x] feat: add the shapes
   - Do: a command per shape in docs/SPEC.md (box, plane, cylinder, cone, sphere, capsule, revolved profile) with size, segment count and position. Outward normals, counter-clockwise faces.
   - Done when: each shape has the expected counts and bounds, closed shapes are closed and their normals point outward.
   - Check: `cargo test -p ochre-core --test shapes`

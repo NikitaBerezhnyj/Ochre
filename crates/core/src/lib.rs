@@ -1,6 +1,7 @@
 mod command;
 mod editor;
 mod model;
+mod shapes;
 
 pub use command::Command;
 pub use editor::Editor;

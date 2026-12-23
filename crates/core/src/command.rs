@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::shapes::{self, Mesh};
 use crate::{Error, Face, Material, Part, Project, Transform};
 
 /// One change to a project. Materials, parts and bones are referred to by name.
@@ -41,6 +42,81 @@ pub enum Command {
         faces: Vec<Vec<usize>>,
         #[serde(default)]
         transform: Transform,
+    },
+    /// A box centred on `position`; `size` is along X, Y and Z.
+    AddBox {
+        name: String,
+        material: String,
+        size: [f32; 3],
+        #[serde(default)]
+        position: [f32; 3],
+    },
+    /// A flat rectangle facing up; `size` is along X and Z.
+    AddPlane {
+        name: String,
+        material: String,
+        size: [f32; 2],
+        #[serde(default)]
+        position: [f32; 3],
+    },
+    /// Stands along Y, centred on `position`.
+    AddCylinder {
+        name: String,
+        material: String,
+        radius: f32,
+        height: f32,
+        /// Sides around the Y axis, at least 3.
+        segments: usize,
+        #[serde(default)]
+        position: [f32; 3],
+    },
+    /// Stands along Y with the tip up; `position` is halfway up.
+    AddCone {
+        name: String,
+        material: String,
+        radius: f32,
+        height: f32,
+        /// Sides around the Y axis, at least 3.
+        segments: usize,
+        #[serde(default)]
+        position: [f32; 3],
+    },
+    /// A ball centred on `position`.
+    AddSphere {
+        name: String,
+        material: String,
+        radius: f32,
+        /// Sides around the Y axis, at least 3.
+        segments: usize,
+        /// Bands from the bottom to the top, at least 2.
+        rings: usize,
+        #[serde(default)]
+        position: [f32; 3],
+    },
+    /// A cylinder along Y with round ends, centred on `position`.
+    AddCapsule {
+        name: String,
+        material: String,
+        radius: f32,
+        /// From tip to tip, more than twice the radius.
+        height: f32,
+        /// Sides around the Y axis, at least 3.
+        segments: usize,
+        /// Bands in each round end, at least 1.
+        rings: usize,
+        #[serde(default)]
+        position: [f32; 3],
+    },
+    /// A line of `[radius, y]` points turned around the Y axis through `position`.
+    /// Only the first and last radius may be 0; an end off the axis gets a flat cap.
+    AddRevolved {
+        name: String,
+        material: String,
+        profile: Vec<[f32; 2]>,
+        /// Sides around the Y axis, at least 3.
+        segments: usize,
+        #[serde(default)]
+        position: [f32; 3],
     },
     RenamePart {
         name: String,
@@ -129,20 +205,73 @@ impl Command {
                 vertices,
                 faces,
                 transform,
+            } => push_part(project, name, material, transform, (vertices, faces)),
+            Self::AddBox {
+                name,
+                material,
+                size,
+                position,
+            } => push_shape(project, name, material, position, shapes::cuboid(size)?),
+            Self::AddPlane {
+                name,
+                material,
+                size,
+                position,
+            } => push_shape(project, name, material, position, shapes::plane(size)?),
+            Self::AddCylinder {
+                name,
+                material,
+                radius,
+                height,
+                segments,
+                position,
             } => {
-                let faces: Vec<Face> = (0..)
-                    .zip(faces)
-                    .map(|(id, vertices)| Face { id, vertices })
-                    .collect();
-                project.parts.push(Part {
-                    name,
-                    material,
-                    bone: None,
-                    transform,
-                    vertices,
-                    next_face_id: faces.len() as u32,
-                    faces,
-                });
+                let mesh = shapes::cylinder(radius, height, segments)?;
+                push_shape(project, name, material, position, mesh);
+            }
+            Self::AddCone {
+                name,
+                material,
+                radius,
+                height,
+                segments,
+                position,
+            } => {
+                let mesh = shapes::cone(radius, height, segments)?;
+                push_shape(project, name, material, position, mesh);
+            }
+            Self::AddSphere {
+                name,
+                material,
+                radius,
+                segments,
+                rings,
+                position,
+            } => {
+                let mesh = shapes::sphere(radius, segments, rings)?;
+                push_shape(project, name, material, position, mesh);
+            }
+            Self::AddCapsule {
+                name,
+                material,
+                radius,
+                height,
+                segments,
+                rings,
+                position,
+            } => {
+                let mesh = shapes::capsule(radius, height, segments, rings)?;
+                push_shape(project, name, material, position, mesh);
+            }
+            Self::AddRevolved {
+                name,
+                material,
+                profile,
+                segments,
+                position,
+            } => {
+                let mesh = shapes::revolved(&profile, segments)?;
+                push_shape(project, name, material, position, mesh);
             }
             Self::RenamePart { name, new_name } => part(project, &name)?.name = new_name,
             Self::DuplicatePart { name, new_name } => {
@@ -169,6 +298,42 @@ impl Command {
         }
         Ok(())
     }
+}
+
+fn push_shape(
+    project: &mut Project,
+    name: String,
+    material: String,
+    position: [f32; 3],
+    mesh: Mesh,
+) {
+    let transform = Transform {
+        position,
+        ..Transform::default()
+    };
+    push_part(project, name, material, transform, mesh);
+}
+
+fn push_part(
+    project: &mut Project,
+    name: String,
+    material: String,
+    transform: Transform,
+    (vertices, faces): Mesh,
+) {
+    let faces: Vec<Face> = (0..)
+        .zip(faces)
+        .map(|(id, vertices)| Face { id, vertices })
+        .collect();
+    project.parts.push(Part {
+        name,
+        material,
+        bone: None,
+        transform,
+        vertices,
+        next_face_id: faces.len() as u32,
+        faces,
+    });
 }
 
 fn material<'a>(project: &'a mut Project, name: &str) -> Result<&'a mut Material, Error> {
