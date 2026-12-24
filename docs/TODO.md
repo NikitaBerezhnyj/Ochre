@@ -101,7 +101,7 @@
 
 ## feat: smooth modelling
 
-- [ ] feat: add smooth shading and subdivide
+- [x] feat: add smooth shading and subdivide
   - Do: a per-part smooth shading setting with a sharp-edge angle, and a `subdivide_part` command (Catmull-Clark, plus a flat mode that only splits faces) with a face count limit and a clear error above it. Both renderers and the GLB export use the resulting normals. MCP gets the commands through `Command`; the window gets a Smooth toggle and a Subdivide button.
   - Done when: a subdivided box is visibly round in a render, stays closed, and Godot imports the normals.
   - Check: `cargo test -p ochre-core --test subdivide`
