@@ -136,7 +136,11 @@ export function createViewport(container: HTMLElement, events: Events) {
   gizmo.setScaleSnap(0.05);
   scene.add(gizmo.getHelper());
 
+  /** The chosen part, or the last of several. */
   let selected: Part | undefined;
+  let group: Part[] = [];
+  /** The middle of several chosen parts, which they turn and grow about. */
+  const centre = new THREE.Vector3();
   let faces: number[] = [];
   let tool: Tool = "move";
   let turning: Command[] | null = null;
@@ -191,6 +195,7 @@ export function createViewport(container: HTMLElement, events: Events) {
       turnedTo = nearest(degrees, Math.abs(rotationAngle) > Math.PI ? turnedTo : turnedFrom);
       return turnedTo.some((value, i) => Math.abs(value - turnedFrom[i]) > 0.001) ? events.turn(turnedTo) : null;
     }
+    if (group.length > 1) return movedGroup();
     const command: Command = { type: "set_part_transform", name: selected!.name };
     let now: number[] = [];
     let before: number[] = [];
@@ -212,6 +217,36 @@ export function createViewport(container: HTMLElement, events: Events) {
       });
     }
     return now.some((value, i) => Math.abs(value - before[i]) > 0.001) ? [command] : null;
+  }
+
+  /** A sheared part cannot be stored, so several parts only grow evenly. */
+  function movedGroup(): Command[] | null {
+    const shift = proxy.position.clone().sub(centre);
+    const turn = proxy.quaternion;
+    const factor = Math.max(
+      proxy.scale.toArray().reduce((most, f) => (Math.abs(f - 1) > Math.abs(most - 1) ? f : most), 1),
+      0.05,
+    );
+    const still = tool === "move" ? shift.length() < 0.001 : tool === "turn" ? turn.angleTo(new THREE.Quaternion()) < 0.001 : Math.abs(factor - 1) < 0.001;
+    if (still) return null;
+    return group.map((part) => {
+      const at = new THREE.Vector3(...part.position);
+      const command: Command = { type: "set_part_transform", name: part.name };
+      if (tool === "move") at.add(shift);
+      if (tool === "turn") {
+        at.sub(centre).applyQuaternion(turn).add(centre);
+        const [x, y, z] = part.rotation.map(THREE.MathUtils.degToRad);
+        const facing = new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, "ZYX")).premultiply(turn);
+        const angles = new THREE.Euler().setFromQuaternion(facing, "ZYX");
+        command.rotation = [angles.x, angles.y, angles.z].map((angle) => round(THREE.MathUtils.radToDeg(angle)));
+      }
+      if (tool === "size") {
+        at.sub(centre).multiplyScalar(factor).add(centre);
+        command.scale = part.scale.map((s) => round(s * factor));
+      }
+      command.position = at.toArray().map(round);
+      return command;
+    });
   }
 
   gizmo.addEventListener("dragging-changed", (event) => (controls.enabled = !event.value));
@@ -581,7 +616,7 @@ export function createViewport(container: HTMLElement, events: Events) {
     const hit = hitAt(event);
     if (rig) events.pickBone(hit?.bone ?? null, hit?.part ?? null);
     else if (tool === "cut" && hit) events.cut(hit.part, hit.face, hit.point.toArray());
-    else events.pick(hit?.part ?? null, hit?.face ?? null, event.shiftKey);
+    else events.pick(hit?.part ?? null, hit?.face ?? null, event.shiftKey || event.ctrlKey);
   });
 
   /** The bone that carries most of one triangle of a bending part. */
@@ -729,7 +764,7 @@ export function createViewport(container: HTMLElement, events: Events) {
       return draw();
     }
     const meshes = (model.children as THREE.Mesh[]).filter((mesh) =>
-      rig ? !!rig.selected && carries(mesh, rig.selected) : mesh.name === selected?.name,
+      rig ? !!rig.selected && carries(mesh, rig.selected) : group.some((p) => p.name === mesh.name),
     );
     for (const mesh of meshes) {
       // The faint second pass shows a part that others hide.
@@ -838,6 +873,17 @@ export function createViewport(container: HTMLElement, events: Events) {
       proxy.scale.set(1, 1, 1);
       gizmo.setMode("rotate");
       gizmo.attach(proxy);
+    } else if (group.length > 1 && handled) {
+      const bounds = new THREE.Box3();
+      for (const mesh of model.children) {
+        if (group.some((p) => p.name === mesh.name)) bounds.expandByObject(mesh);
+      }
+      bounds.getCenter(centre);
+      proxy.position.copy(centre);
+      proxy.rotation.set(0, 0, 0);
+      proxy.scale.set(1, 1, 1);
+      gizmo.setMode(({ move: "translate", turn: "rotate", size: "scale" } as const)[tool as "move"]);
+      gizmo.attach(proxy);
     } else if (at && handled) {
       proxy.position.set(...at.position);
       const [x, y, z] = at.rotation.map(THREE.MathUtils.degToRad);
@@ -849,8 +895,9 @@ export function createViewport(container: HTMLElement, events: Events) {
     draw();
   }
 
-  function select(part: Part | undefined, chosen: number[], using: Tool) {
-    selected = part;
+  function select(parts: Part[], chosen: number[], using: Tool) {
+    group = parts;
+    selected = parts.at(-1);
     faces = chosen;
     tool = using;
     unaim();
