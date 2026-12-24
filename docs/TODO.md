@@ -88,6 +88,10 @@
   - Do: ship `ochre.exe` in the app bundle (Tauri sidecar), build the release installer, update `README.md` with install and MCP setup steps. Run the release app with a sample character, record the memory of all its processes in docs/PROGRESS.md and `README.md`, and remove obvious waste if it is far above a few hundred MB.
   - Done when: the installed app and its `ochre.exe mcp` work, and the numbers are recorded.
 
+- [ ] feat: edit position, rotation and size in the side panel
+  - Do: asked by the user, as in the Unity Inspector. In `app/src/lib/Inspector.svelte` replace the read-only Position with a Transform block: Position, Rotation (degrees) and Scale, each with editable X, Y, Z number fields. Typing a value or dragging the axis letter changes the part through `set_part_transform`; one edit or one drag is one undo step. The fields follow gizmo drags and changes made by the AI. Keep the Move / Turn / Size gizmo tools. Update docs/design/main-window.md.
+  - Done when: a part can be moved, turned and resized from the panel alone; verified in the running app and `npm --prefix app run check` passes.
+
 ## test: full character
 
 - [ ] test: build and animate a character through MCP only
