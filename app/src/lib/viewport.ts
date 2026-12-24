@@ -197,7 +197,7 @@ export function createViewport(container: HTMLElement, events: Events) {
     const distance = pulled(pull);
     if (distance === pull.distance) return;
     pull.distance = distance;
-    if (distance) events.preview(extrude(pull));
+    events.preview(distance ? extrude(pull) : []);
   }
 
   function endPull(keep: boolean) {
