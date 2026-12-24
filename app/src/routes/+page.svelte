@@ -158,7 +158,7 @@
           ? `${chosenParts.length} parts are selected. ${tools.find((t) => t.tool === tool)!.hint}${chosenParts.some((p) => p.group) ? " Double-click picks one part of a group." : ""}`
           : part
             ? `“${part.name}” is selected. ${tools.find((t) => t.tool === tool)!.hint} Shift-click or Shift-drag selects more.`
-            : "Click a part to select it, Shift-drag to select with a box. Drag to turn the view, right-drag to move it.",
+            : "Click a part to select it, Shift-drag to select with a box. Drag to turn the view, WASD or right-drag to move it.",
   );
 
   const projects = [{ name: "Ochre project", extensions: ["ochre"] }];
