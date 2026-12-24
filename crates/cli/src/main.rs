@@ -109,10 +109,12 @@ fn run(action: Action) -> Result<String, Error> {
             inspect::inspect(&load(&file)?, part.as_deref()).map(|summary| summary.to_json())
         }
         Action::Apply { file, json } => {
-            let mut editor = Editor::new(load(&file)?)?;
-            let count = apply(&mut editor, parse(&read(json)?)?)?;
-            editor.project().save(&file)?;
-            Ok(format!("applied {count} command(s) to {}", file.display()))
+            let (count, live) = apply(&file, parse(&read(json)?)?)?;
+            Ok(if live {
+                format!("applied {count} command(s) to the project open in Ochre; save it there")
+            } else {
+                format!("applied {count} command(s) to {}", file.display())
+            })
         }
         Action::Render {
             file,
@@ -144,7 +146,11 @@ fn run(action: Action) -> Result<String, Error> {
     }
 }
 
+/// The project as it is in the app that has it open, or else in the file.
 fn load(file: &Path) -> Result<Project, Error> {
+    if let Some(project) = open_in_app(file, &[])? {
+        return Ok(project);
+    }
     if !file.exists() {
         return Err(Error::new(format!(
             "there is no file {0}; create it with `ochre new {0}`",
@@ -223,9 +229,17 @@ fn parse(json: &str) -> Result<Value, Error> {
     })
 }
 
-/// Takes one command or an array of them and returns how many were applied.
-fn apply(editor: &mut Editor, value: Value) -> Result<usize, Error> {
-    match value {
+fn open_in_app(file: &Path, commands: &[Command]) -> Result<Option<Project>, Error> {
+    match ochre_link::folder() {
+        Some(folder) => ochre_link::send(&folder, file, commands),
+        None => Ok(None),
+    }
+}
+
+/// Takes one command or an array of them. Returns how many were applied, and whether that
+/// was in the app that has the file open, which leaves saving to the person there.
+fn apply(file: &Path, value: Value) -> Result<(usize, bool), Error> {
+    let (commands, batch) = match value {
         Value::Array(values) => {
             let total = values.len();
             let commands = values
@@ -236,14 +250,21 @@ fn apply(editor: &mut Editor, value: Value) -> Result<usize, Error> {
                         .map_err(|e| Error::new(format!("command {} of {total}: {e}", index + 1)))
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            editor.apply_batch(&commands)?;
-            Ok(total)
+            (commands, true)
         }
-        value => {
-            editor.apply(&command(value)?)?;
-            Ok(1)
-        }
+        value => (vec![command(value)?], false),
+    };
+    if open_in_app(file, &commands)?.is_some() {
+        return Ok((commands.len(), true));
     }
+    let mut editor = Editor::new(load(file)?)?;
+    if batch {
+        editor.apply_batch(&commands)?;
+    } else {
+        editor.apply(&commands[0])?;
+    }
+    editor.project().save(file)?;
+    Ok((commands.len(), false))
 }
 
 fn command(value: Value) -> Result<Command, Error> {

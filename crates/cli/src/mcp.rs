@@ -5,7 +5,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use ochre_core::{Command, Editor, Error, Project};
+use ochre_core::{Command, Error, Project};
 use ochre_render::{Image, View};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -36,7 +36,7 @@ pub fn serve() -> Result<(), Error> {
     })
 }
 
-/// Only the path is kept, so that changes made to the file by others are never overwritten.
+/// Only the path is kept, so that changes made by others are never overwritten.
 #[derive(Default)]
 struct Server {
     file: Mutex<Option<PathBuf>>,
@@ -108,7 +108,7 @@ impl Server {
         let mut file = self.file();
         let path = std::path::absolute(&path).map_err(|e| format!("not a usable path: {e}"))?;
         let done = if path.exists() {
-            Project::load(&path).map_err(text)?;
+            crate::load(&path).map_err(text)?;
             "opened"
         } else {
             Project::default().save(&path).map_err(text)?;
@@ -128,22 +128,27 @@ impl Server {
         Parameters(InspectArgs { part }): Parameters<InspectArgs>,
     ) -> Result<String, String> {
         let file = self.file();
-        let project = Project::load(opened(&file)?).map_err(text)?;
+        let project = crate::load(opened(&file)?).map_err(text)?;
         let summary = inspect(&project, part.as_deref()).map_err(text)?;
         Ok(summary.to_json())
     }
 
-    #[tool(description = "Change the open project and save it.")]
+    #[tool(
+        description = "Change the open project and save it. If the Ochre window has it open, \
+        the change appears there instead and the person saves it."
+    )]
     fn apply(
         &self,
         Parameters(ApplyArgs { commands }): Parameters<ApplyArgs>,
     ) -> Result<String, String> {
         let file = self.file();
-        let path = opened(&file)?;
-        let mut editor = Project::load(path).and_then(Editor::new).map_err(text)?;
-        let count = crate::apply(&mut editor, Value::Array(commands)).map_err(text)?;
-        editor.project().save(path).map_err(text)?;
-        Ok(format!("applied {count} command(s)"))
+        let (count, live) = crate::apply(opened(&file)?, Value::Array(commands)).map_err(text)?;
+        let note = if live {
+            " in the Ochre window, which has the project open; it is saved from there"
+        } else {
+            ""
+        };
+        Ok(format!("applied {count} command(s){note}"))
     }
 
     #[tool(
@@ -160,7 +165,7 @@ impl Server {
         }): Parameters<RenderArgs>,
     ) -> Result<CallToolResult, String> {
         let file = self.file();
-        let project = Project::load(opened(&file)?).map_err(text)?;
+        let project = crate::load(opened(&file)?).map_err(text)?;
         let views = views
             .iter()
             .map(|name| name.parse())
@@ -185,7 +190,7 @@ impl Server {
         }): Parameters<RenderClipArgs>,
     ) -> Result<CallToolResult, String> {
         let file = self.file();
-        let project = Project::load(opened(&file)?).map_err(text)?;
+        let project = crate::load(opened(&file)?).map_err(text)?;
         let view = view.map(|name| name.parse()).transpose().map_err(text)?;
         let (image, times) = crate::sheet(&project, &clip, view, frames, size).map_err(text)?;
         Ok(CallToolResult::success(vec![
@@ -203,7 +208,7 @@ impl Server {
         Parameters(ExportArgs { path }): Parameters<ExportArgs>,
     ) -> Result<String, String> {
         let file = self.file();
-        let project = Project::load(opened(&file)?).map_err(text)?;
+        let project = crate::load(opened(&file)?).map_err(text)?;
         let path = std::path::absolute(&path).map_err(|e| format!("not a usable path: {e}"))?;
         ochre_export::export(&project, &path).map_err(text)?;
         Ok(format!("wrote {}", path.display()))

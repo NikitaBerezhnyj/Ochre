@@ -2136,6 +2136,7 @@ dependencies = [
  "clap",
  "ochre-core",
  "ochre-export",
+ "ochre-link",
  "ochre-render",
  "rmcp",
  "serde",
