@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use image::RgbaImage;
 use serde::{Deserialize, Serialize};
 
+use crate::eval::place;
 use crate::mesh_ops::{add, cross, dot, sub, unit};
 use crate::{Error, Face, Part, Picture, Project, Surface};
 
@@ -207,7 +208,55 @@ impl Texture {
     }
 }
 
+/// Where one sticker of a part is, for showing and dragging it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Sticker {
+    pub name: String,
+    /// In the part's own units.
+    pub width: f32,
+    pub rotation: f32,
+    /// In the part's own axes.
+    pub centre: [f32; 3],
+    /// In model space at rest: top left, top right, bottom right, bottom left.
+    pub corners: [[f32; 3]; 4],
+}
+
 impl Project {
+    /// The stickers of a part, the topmost last. The project must be valid.
+    pub fn stickers(&self, part: &Part) -> Vec<Sticker> {
+        let stickers = part.paint.iter().filter_map(|stroke| {
+            let Stroke::Sticker {
+                name,
+                picture,
+                centre,
+                normal,
+                rotation,
+                width,
+                flipped,
+            } = stroke
+            else {
+                return None;
+            };
+            let image = &named(&self.pictures, picture).image;
+            let height = width * image.height() as f32 / image.width() as f32;
+            let [right, up] = frame(*normal, *rotation, *flipped);
+            let corners = [[-1.0, 1.0], [1.0, 1.0], [1.0, -1.0], [-1.0, -1.0]].map(|[x, y]| {
+                let at = std::array::from_fn(|a| {
+                    centre[a] + (right[a] * x * width + up[a] * y * height) / 2.0
+                });
+                place(&part.transform, at)
+            });
+            Some(Sticker {
+                name: name.clone(),
+                width: *width,
+                rotation: *rotation,
+                centre: *centre,
+                corners,
+            })
+        });
+        stickers.collect()
+    }
+
     /// The texture of every painted part, by name. The project must be valid.
     pub fn textures(&self) -> HashMap<&str, Texture> {
         if self.parts.iter().all(|p| p.paint.is_empty()) {

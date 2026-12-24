@@ -367,3 +367,25 @@ fn mistakes_are_refused_and_change_nothing() {
     );
     assert!(editor.project().pictures.is_empty());
 }
+
+#[test]
+fn a_sticker_says_where_its_corners_are_in_the_model() {
+    let mut editor = boxed();
+    apply(&mut editor, sticker([0.0, 0.0, 1.0], 0.5));
+    apply(
+        &mut editor,
+        json!({"type": "set_part_transform", "name": "box", "position": [3.0, 0.0, 0.0]}),
+    );
+    let project = editor.project();
+    let found = project.stickers(&project.parts[0]);
+    assert_eq!(found[0].name, "mark");
+    assert_eq!(
+        found[0].corners,
+        [
+            [2.75, 0.25, 1.0],
+            [3.25, 0.25, 1.0],
+            [3.25, -0.25, 1.0],
+            [2.75, -0.25, 1.0]
+        ]
+    );
+}
