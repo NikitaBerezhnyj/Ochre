@@ -43,6 +43,28 @@ export function keyCommand(
   };
 }
 
+/**
+ * Turns one bone at `time`. A bone the clip did not key yet is held at rest in the other
+ * keyframes, or its one key would pose the whole clip.
+ */
+export function turnCommands(
+  clip: Clip,
+  time: number,
+  bones: Bone[],
+  now: Pose,
+  turned: { bone: string; rotation: Vector },
+): Command[] {
+  const commands = [keyCommand(clip, time, bones, now, turned)];
+  if (!clip.keyframes.some((k) => turned.bone in k.pose)) {
+    for (const { time: other, easing, pose } of clip.keyframes) {
+      if (sameTime(other, time)) continue;
+      const held = { ...pose, [turned.bone]: rest };
+      commands.push({ type: "set_keyframe", clip: clip.name, time: other, easing, pose: held });
+    }
+  }
+  return commands;
+}
+
 /** A clip that starts with the whole skeleton at rest. */
 export function newClip(name: string, bones: Bone[]): Command[] {
   const clip: Clip = { name, length: 1, loop: true, keyframes: [] };

@@ -2,7 +2,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { open, save } from "@tauri-apps/plugin-dialog";
   import { onMount, untrack } from "svelte";
-  import { clamp, keyAt, keyCommand, newClip, sameTime, snap, STEP } from "../lib/animation";
+  import { clamp, keyAt, keyCommand, latest, newClip, sameTime, snap, STEP, turnCommands } from "../lib/animation";
   import Bones from "../lib/Bones.svelte";
   import type { Command, Document, Part, Pose, Posed, Vector } from "../lib/document";
   import Inspector from "../lib/Inspector.svelte";
@@ -133,7 +133,7 @@
         notice =
           !name && hit ? { text: `“${hit}” is not attached to a bone. Attach it in Model.`, failed: false } : null;
       },
-      turn: (rotation) => [keyCommand(clip!, time, current.bones, settled, { bone: boneName!, rotation })],
+      turn: (rotation) => turnCommands(clip!, time, current.bones, settled, { bone: boneName!, rotation }),
     });
     viewport = created;
     run(async () => load(await invoke<Document>("view")));
@@ -174,7 +174,8 @@
     if (!next.bones.some((b) => b.name === boneName)) boneName = null;
     const shown = next.clips.find((c) => c.name === clipName) ?? next.clips[0];
     clipName = shown?.name ?? null;
-    if (time > (shown?.length ?? 0)) time = shown ? clamp(time, shown) : 0;
+    if (!shown) time = 0;
+    else if (time > latest(shown) && !keyAt(shown, time)) time = latest(shown);
   }
 
   /** For a different project, which is looked at afresh. */
@@ -356,7 +357,7 @@
   function straighten() {
     if (!clip || !bone) return;
     const turned = { bone: bone.name, rotation: [0, 0, 0] as Vector };
-    change([keyCommand(clip, time, current.bones, settled, turned)]);
+    change(turnCommands(clip, time, current.bones, settled, turned));
   }
 
   function renamed(from: string, to: string) {
@@ -629,12 +630,12 @@
     gap: 4px;
   }
 
-  .turns {
-    display: grid;
-  }
-
   aside p {
     margin-bottom: 10px;
+  }
+
+  .turns {
+    display: grid;
   }
 
   .straighten {
