@@ -260,6 +260,58 @@ fn smooth_normals_arrive_as_exported() {
     );
 }
 
+/// What Godot should find in the texture at these points of the model at rest.
+fn spots(points: &[([f32; 3], [f32; 3])]) -> Vec<Value> {
+    points
+        .iter()
+        .map(|(point, colour)| json!([point, colour]))
+        .collect()
+}
+
+#[test]
+fn paint_arrives_where_it_was_put() {
+    let (red, blue) = ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    let (skin, grey) = ([0.8, 0.6, 0.4], [0.4, 0.4, 0.4]);
+    let model = project(json!([
+        {"type": "add_material", "name": "skin", "color": skin},
+        {"type": "add_material", "name": "grey", "color": grey},
+        {"type": "add_bone", "name": "root", "head": [0.0, 0.0, 0.0]},
+        // One painted part on a bone, one on none and one without paint.
+        {"type": "add_box", "name": "head", "material": "skin",
+         "size": [1.0, 1.0, 1.0], "position": [0.0, 1.5, 0.0]},
+        {"type": "set_part_bone", "name": "head", "bone": "root"},
+        {"type": "add_box", "name": "base", "material": "grey",
+         "size": [2.0, 0.2, 2.0], "position": [0.0, -0.1, 0.0]},
+        {"type": "add_box", "name": "block", "material": "grey",
+         "size": [0.2, 0.2, 0.2], "position": [2.0, 0.5, 0.0]},
+        {"type": "paint_brush", "name": "head", "color": red,
+         "points": [[0.25, 0.25, 0.5]], "radius": 0.15},
+        {"type": "paint_fill", "name": "head", "color": blue, "faces": "+x"},
+        {"type": "paint_fill", "name": "base", "color": red, "faces": "+y"},
+    ]));
+    check(
+        "paint",
+        &model,
+        json!({
+            "bones": ["root"],
+            "clips": {},
+            "triangles": triangles(&model),
+            "surfaces": 3,
+            "materials": {"skin (head)": [1, 1, 1], "grey (base)": [1, 1, 1], "grey": grey},
+            "poses": [],
+            "paint": spots(&[
+                ([0.25, 1.75, 0.5], red),
+                ([-0.25, 1.75, 0.5], skin),
+                ([0.25, 1.25, 0.5], skin),
+                ([0.5, 1.5, 0.0], blue),
+                ([-0.5, 1.5, 0.0], skin),
+                ([0.6, 0.0, 0.7], red),
+                ([0.6, -0.2, 0.7], grey),
+            ]),
+        }),
+    );
+}
+
 #[test]
 fn a_model_without_a_skeleton_arrives_as_static_meshes() {
     let model = project(json!([

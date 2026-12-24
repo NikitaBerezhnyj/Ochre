@@ -1,6 +1,8 @@
 //! Binary glTF 2.0, whose axes and units are the model's own.
 
-use ochre_core::{Clip, Error, Part, Project, Surface};
+use std::collections::HashMap;
+
+use ochre_core::{Clip, Error, Material, Part, Project, Surface, Texture};
 use serde_json::{Map, Value, json};
 
 /// Keyframe samples per second.
@@ -11,6 +13,8 @@ const UNSIGNED_SHORT: u32 = 5123;
 const UNSIGNED_INT: u32 = 5125;
 const ARRAY_BUFFER: u32 = 34962;
 const ELEMENT_ARRAY_BUFFER: u32 = 34963;
+const LINEAR: u32 = 9729;
+const CLAMP_TO_EDGE: u32 = 33071;
 
 /// Parts bound to bones become one skinned mesh; every other part is a static mesh of its
 /// own. The project must be valid.
@@ -57,17 +61,23 @@ pub fn glb(project: &Project) -> Result<Vec<u8>, Error> {
         skins.push(json!({"joints": joints, "inverseBindMatrices": inverse}));
     }
 
+    let textures = project.textures();
+    // A painted part has a material of its own after the project's, to hold its texture.
+    let painted: Vec<&Part> = project
+        .parts
+        .iter()
+        .filter(|p| textures.contains_key(p.name.as_str()))
+        .collect();
     let mut skinned = Vec::new();
     for part in &project.parts {
         let faces: Vec<&Surface> = surfaces.iter().filter(|s| s.part == part.name).collect();
         if faces.is_empty() {
             continue;
         }
-        let material = project
-            .materials
-            .iter()
-            .position(|m| m.name == part.material);
-        let material = material.expect("a valid project has every material it names");
+        let material = match painted.iter().position(|p| p.name == part.name) {
+            Some(index) => project.materials.len() + index,
+            None => material_index(project, &part.material),
+        };
         let faces = faces.into_iter().map(|s| (material, part, s));
         match &part.bone {
             Some(_) => skinned.extend(faces),
@@ -77,20 +87,20 @@ pub fn glb(project: &Project) -> Result<Vec<u8>, Error> {
                 nodes.push(json!({"name": free(project, &part.name), "mesh": meshes.len()}));
                 meshes.push(json!({
                     "name": part.name,
-                    "primitives": [buffer.primitive(project, material, &faces)],
+                    "primitives": [buffer.primitive(project, &textures, material, &faces)],
                 }));
             }
         }
     }
     if !skinned.is_empty() {
-        let primitives: Vec<Value> = (0..project.materials.len())
+        let primitives: Vec<Value> = (0..project.materials.len() + painted.len())
             .filter_map(|material| {
                 let faces: Vec<_> = skinned
                     .iter()
                     .filter(|f| f.0 == material)
                     .copied()
                     .collect();
-                (!faces.is_empty()).then(|| buffer.primitive(project, material, &faces))
+                (!faces.is_empty()).then(|| buffer.primitive(project, &textures, material, &faces))
             })
             .collect();
         scene.push(nodes.len());
@@ -98,28 +108,42 @@ pub fn glb(project: &Project) -> Result<Vec<u8>, Error> {
         meshes.push(json!({"name": "Body", "primitives": primitives}));
     }
 
-    let materials: Vec<Value> = project
+    let mut materials: Vec<Value> = project
         .materials
         .iter()
         .map(|m| {
             let [r, g, b] = m.color.map(linear);
-            json!({
-                "name": m.name,
-                "doubleSided": true,
-                "pbrMetallicRoughness": {
-                    "baseColorFactor": [r, g, b, 1.0],
-                    "roughnessFactor": m.roughness,
-                    "metallicFactor": m.metallic,
-                },
-            })
+            material(m, &m.name, json!({"baseColorFactor": [r, g, b, 1.0]}))
         })
         .collect();
+    // The texture already has the material's colour under the paint.
+    materials.extend(painted.iter().enumerate().map(|(texture, part)| {
+        let m = &project.materials[material_index(project, &part.material)];
+        let name = format!("{} ({})", m.name, part.name);
+        material(m, &name, json!({"baseColorTexture": {"index": texture}}))
+    }));
     let animations: Vec<Value> = if project.skeleton.is_empty() {
         Vec::new()
     } else {
         let clips = project.clips.iter();
         clips.map(|clip| buffer.animation(project, clip)).collect()
     };
+    // Last, as every accessor before has the buffer view of its own index.
+    let images: Vec<Value> = painted
+        .iter()
+        .map(|part| buffer.image(&textures[part.name.as_str()]))
+        .collect();
+    let samplers: Vec<Value> = painted
+        .first()
+        .map(|_| {
+            json!({"magFilter": LINEAR, "minFilter": LINEAR,
+                   "wrapS": CLAMP_TO_EDGE, "wrapT": CLAMP_TO_EDGE})
+        })
+        .into_iter()
+        .collect();
+    let sources: Vec<Value> = (0..painted.len())
+        .map(|image| json!({"source": image, "sampler": 0}))
+        .collect();
 
     let mut document = Map::new();
     document.insert(
@@ -137,6 +161,9 @@ pub fn glb(project: &Project) -> Result<Vec<u8>, Error> {
         ("nodes", nodes),
         ("meshes", meshes),
         ("materials", materials),
+        ("textures", sources),
+        ("images", images),
+        ("samplers", samplers),
         ("skins", skins),
         ("animations", animations),
         ("accessors", buffer.accessors),
@@ -147,6 +174,18 @@ pub fn glb(project: &Project) -> Result<Vec<u8>, Error> {
         }
     }
     Ok(container(Value::Object(document), buffer.bytes))
+}
+
+/// The finish of `m` under the given base colour.
+fn material(m: &Material, name: &str, mut base: Value) -> Value {
+    base["roughnessFactor"] = m.roughness.into();
+    base["metallicFactor"] = m.metallic.into();
+    json!({"name": name, "doubleSided": true, "pbrMetallicRoughness": base})
+}
+
+fn material_index(project: &Project, name: &str) -> usize {
+    let found = project.materials.iter().position(|m| m.name == name);
+    found.expect("a valid project has every material it names")
 }
 
 fn joint(project: &Project, name: &str) -> usize {
@@ -180,7 +219,7 @@ fn push(node: &mut Value, key: &str, child: usize) {
     list.as_array_mut().expect("a list").push(child.into());
 }
 
-/// Any tangent will do, there being no textures, but without one Godot's import bends
+/// Any tangent will do, there being no normal maps, but without one Godot's import bends
 /// normals when it compresses the mesh.
 fn tangent([x, y, z]: [f32; 3]) -> [f32; 4] {
     // A face with no area has no normal to stand square to.
@@ -284,12 +323,14 @@ impl Buffer {
     fn primitive(
         &mut self,
         project: &Project,
+        textures: &HashMap<&str, Texture>,
         material: usize,
         faces: &[(usize, &Part, &Surface)],
     ) -> Value {
         let mut positions = Vec::new();
         let mut normals = Vec::new();
         let mut tangents = Vec::new();
+        let mut uvs = Vec::new();
         let mut joints = Vec::new();
         let mut weights = Vec::new();
         let mut indices = Vec::new();
@@ -299,6 +340,9 @@ impl Buffer {
                 positions.extend(point);
                 normals.extend(normal);
                 tangents.extend(tangent(*normal));
+            }
+            if let Some(texture) = textures.get(surface.part) {
+                uvs.extend(texture.uvs(surface.face).iter().flatten());
             }
             for &vertex in &surface.vertices {
                 if let Some((four, share)) = project.vertex_skin(part, vertex) {
@@ -315,6 +359,9 @@ impl Buffer {
             "NORMAL": self.floats("VEC3", 3, &normals, false),
             "TANGENT": self.floats("VEC4", 4, &tangents, false),
         });
+        if !uvs.is_empty() {
+            attributes["TEXCOORD_0"] = self.floats("VEC2", 2, &uvs, false).into();
+        }
         if !joints.is_empty() {
             let data = joints.iter().flatten().flat_map(|j| j.to_le_bytes());
             attributes["JOINTS_0"] = self
@@ -336,6 +383,25 @@ impl Buffer {
             data,
         );
         json!({"attributes": attributes, "indices": indices, "material": material})
+    }
+
+    fn image(&mut self, texture: &Texture) -> Value {
+        let mut data = Vec::new();
+        let mut encoder = png::Encoder::new(&mut data, texture.size, texture.size);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder
+            .write_header()
+            .and_then(|mut writer| writer.write_image_data(texture.pixels.as_flattened()))
+            .expect("the pixels match the size and memory can be written");
+        self.bytes.resize(self.bytes.len().next_multiple_of(4), 0);
+        self.views.push(json!({
+            "buffer": 0,
+            "byteOffset": self.bytes.len(),
+            "byteLength": data.len(),
+        }));
+        self.bytes.extend(data);
+        json!({"bufferView": self.views.len() - 1, "mimeType": "image/png"})
     }
 
     /// Every bone is keyed: a clip then states a whole pose, and is never left without the

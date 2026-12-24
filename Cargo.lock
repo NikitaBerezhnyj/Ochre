@@ -2159,6 +2159,7 @@ name = "ochre-export"
 version = "0.1.0"
 dependencies = [
  "ochre-core",
+ "png",
  "serde_json",
 ]
 

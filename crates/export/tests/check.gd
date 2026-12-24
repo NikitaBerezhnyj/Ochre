@@ -82,6 +82,9 @@ func check(scene: Node, expected: Dictionary, exact: bool) -> void:
 	if expected.has("shading"):
 		check_shading(meshes, expected.shading)
 
+	if expected.has("paint"):
+		check_paint(meshes, expected.paint)
+
 	if expected.has("bent"):
 		check_bent(meshes, skeleton, player, expected.bent)
 
@@ -130,6 +133,50 @@ func check_shading(meshes: Array, shading: Array) -> void:
 				if not found:
 					wrong += 1
 	expect(wrong == 0, "%d vertices have another normal" % wrong)
+
+
+# The texture must have these colours at these places.
+func check_paint(meshes: Array, spots: Array) -> void:
+	for spot: Array in spots:
+		var found: Variant = colour_at(meshes, vector(spot[0]))
+		var c: Array = spot[1]
+		var right: bool = found != null and absf(found.r - c[0]) < 0.03 and absf(found.g - c[1]) < 0.03 and absf(found.b - c[2]) < 0.03
+		expect(right, "%s is painted %s, not %s" % [spot[0], found, c])
+
+
+# The colour of the texture where a point lies on the model, or null.
+func colour_at(meshes: Array, at: Vector3) -> Variant:
+	for instance: MeshInstance3D in meshes:
+		for s in instance.mesh.get_surface_count():
+			var material := instance.mesh.surface_get_material(s) as BaseMaterial3D
+			if material.albedo_texture == null:
+				continue
+			var arrays := instance.mesh.surface_get_arrays(s)
+			var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+			for i in range(0, indices.size(), 3):
+				var corners := []
+				for k in 3:
+					corners.append(instance.global_transform * points[indices[i + k]])
+				var plane := Plane(corners[0], corners[1], corners[2])
+				if absf(plane.distance_to(at)) > 0.002:
+					continue
+				var weights := Geometry3D.get_triangle_barycentric_coords(at, corners[0], corners[1], corners[2])
+				if weights.x < -0.001 or weights.y < -0.001 or weights.z < -0.001:
+					continue
+				var uv := uvs[indices[i]] * weights.x + uvs[indices[i + 1]] * weights.y + uvs[indices[i + 2]] * weights.z
+				var image := material.albedo_texture.get_image()
+				if image.is_compressed():
+					image.decompress()
+				return image.get_pixelv(Vector2i(uv * Vector2(image.get_size())))
+	# Only painted surfaces are looked at, so an unpainted place shows its material.
+	for instance: MeshInstance3D in meshes:
+		for s in instance.mesh.get_surface_count():
+			var material := instance.mesh.surface_get_material(s) as BaseMaterial3D
+			if material.albedo_texture == null and (instance.global_transform * instance.mesh.get_aabb()).grow(0.002).has_point(at):
+				return material.albedo_color
+	return null
 
 
 func vector(v: Array) -> Vector3:

@@ -377,7 +377,10 @@ fn paint_shows_where_it_was_put() {
     ]));
     let front = one(&project, View::Front);
     let [left, top, right, bottom] = area(&front, 'r').unwrap();
-    assert!(left > SIZE / 2 && right < SIZE * 3 / 4 + 20, "{left} {right}");
+    assert!(
+        left > SIZE / 2 && right < SIZE * 3 / 4 + 20,
+        "{left} {right}"
+    );
     assert!(bottom < SIZE / 2 && top > 20, "{top} {bottom}");
     assert!(count(&front, 'b') > count(&front, 'r') * 5);
     assert_eq!(area(&one(&project, View::Back), 'r'), None);
