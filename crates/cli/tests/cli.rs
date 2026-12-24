@@ -265,6 +265,7 @@ fn works_on_the_project_in_the_app_that_has_it_open() {
             .args(args)
             .current_dir(&dir)
             .env("LOCALAPPDATA", &dir)
+            .env("XDG_DATA_HOME", &dir)
             .output()
             .unwrap();
         let errors = String::from_utf8_lossy(&output.stderr);

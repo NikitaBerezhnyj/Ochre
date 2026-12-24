@@ -10,7 +10,7 @@ A very simple 3D editor for low-poly game models and their animations, meant for
 
 A person and an AI work on the same `.ochre` project. What the mouse can do, the AI can do, both share one undo history, and the AI can render the model to images to check its own work. The finished model goes into Godot or Unity.
 
-Ochre is the first editor of the Mordant family. It runs on Windows only for now.
+Ochre is the first editor of the Mordant family. It runs on Windows and Linux.
 
 ## Features
 
@@ -29,17 +29,26 @@ Ochre is the first editor of the Mordant family. It runs on Windows only for now
 
 ## Getting Started
 
-To get started with Ochre, follow these steps:
+To get started with Ochre, take an archive from the Releases page of the repository and unpack it.
 
-1. Install Rust, Node.js 22.17 or newer and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/).
-2. Build the installer:
+**Windows.** Run `Ochre_1.0.0_x64-setup.exe` from the `windows-setup` archive. It installs for the current user into `%LOCALAPPDATA%\Ochre`: the window as `ochre-app.exe` and the command line with the MCP server as `ochre.exe`. The installer is not signed, so SmartScreen may ask you to confirm.
 
-   ```sh
-   npm --prefix app install
-   npm --prefix app run bundle
-   ```
+**Linux** (x86_64, Ubuntu 24.04, Debian 13 or as new):
 
-3. Run `target/release/bundle/nsis/Ochre_1.0.0_x64-setup.exe`. It installs for the current user into `%LOCALAPPDATA%\Ochre`: the window as `ochre-app.exe` and the command line with the MCP server as `ochre.exe`.
+- `linux-deb`: `sudo apt install ./Ochre_1.0.0_amd64.deb`
+- `linux-rpm`: `sudo dnf install ./Ochre-1.0.0-1.x86_64.rpm`
+- `linux-appimage`: make `Ochre_1.0.0_amd64.AppImage` executable and run it. For MCP or the command line, also take `ochre` from the `linux-cli` archive.
+
+The packages install the window as `ochre-app` and the command line with the MCP server as `ochre`.
+
+To build it yourself, install Rust, Node.js 22.17 or newer and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/), then:
+
+```sh
+npm --prefix app install
+npm --prefix app run bundle
+```
+
+The packages appear under `target/release/bundle`.
 
 To work on Ochre itself:
 
@@ -50,7 +59,7 @@ cargo test --workspace
 npm --prefix app run tauri dev
 ```
 
-The export tests run Godot 4.7; set `GODOT` to its console executable if it is not in `C:\Program Files\Godot`.
+The export tests run Godot 4.7; set `GODOT` to its executable (on Windows the console one) if it is not in `C:\Program Files\Godot`.
 
 ## Usage
 
@@ -66,6 +75,12 @@ Register the installed `ochre.exe` with Claude Code. In PowerShell:
 
 ```powershell
 claude mcp add ochre -- "$env:LOCALAPPDATA\Ochre\ochre.exe" mcp
+```
+
+On Linux, after installing a package:
+
+```sh
+claude mcp add ochre -- ochre mcp
 ```
 
 Other MCP clients need the same program with the single argument `mcp`, over stdio. Without installing, `cargo build --release -p ochre-cli` puts it at `target/release/ochre.exe`.

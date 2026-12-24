@@ -41,7 +41,13 @@ const PATIENCE: Duration = Duration::from_secs(10);
 
 /// Where the running apps say how to reach them.
 pub fn folder() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|data| PathBuf::from(data).join("Ochre"))
+    let set = |name| std::env::var_os(name).map(PathBuf::from);
+    let data = if cfg!(windows) {
+        set("LOCALAPPDATA")
+    } else {
+        set("XDG_DATA_HOME").or_else(|| set("HOME").map(|home| home.join(".local/share")))
+    };
+    data.map(|data| data.join("Ochre"))
 }
 
 /// Whether two paths lead to one file, however they are written.
@@ -78,7 +84,7 @@ pub fn serve(
         port,
         token: token.clone(),
     };
-    std::fs::write(&partial, line(&discovery))
+    write_private(&partial, &line(&discovery))
         .and_then(|()| std::fs::rename(&partial, &file))
         .map_err(failed)?;
 
@@ -94,6 +100,15 @@ pub fn serve(
         }
     });
     Ok(file)
+}
+
+/// The token in the file lets its reader change the project, so only the owner gets it.
+fn write_private(file: &Path, content: &str) -> io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(file)?.write_all(content.as_bytes())
 }
 
 fn answer(
