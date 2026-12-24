@@ -965,6 +965,19 @@
     min-height: 0;
   }
 
+  nav :global(h2) {
+    position: sticky;
+    top: -12px;
+    z-index: 1;
+    margin: -12px 0 0;
+    padding: 12px 8px 8px;
+    background: var(--surface);
+  }
+
+  nav ul :global(button) {
+    scroll-margin-top: 42px;
+  }
+
   /* A bone has little to say, so the bone list gets the room. */
   .animating nav {
     flex: 1;
