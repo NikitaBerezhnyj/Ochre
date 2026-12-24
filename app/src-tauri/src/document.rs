@@ -1,8 +1,10 @@
 //! The open project and what the window draws of it.
 
+use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
-use ochre_core::{Clip, Command, CutEdge, Editor, Error, Faces, Pose, Project, Surface};
+use ochre_core::{Clip, Command, CutEdge, Editor, Error, Faces, Pose, Project, Surface, Texture};
 use serde::Serialize;
 
 #[derive(Default)]
@@ -11,6 +13,15 @@ pub struct Document {
     path: Option<PathBuf>,
     /// What is on disk, or an empty project if nothing is.
     saved: Project,
+    baked: Baked,
+}
+
+/// Textures by what they were baked from, so that only a part that changed is baked anew.
+#[derive(Default)]
+struct Baked {
+    textures: HashMap<String, Texture>,
+    /// Those of the parts sent last, which the window may still be about to ask for.
+    sent: HashSet<String>,
 }
 
 #[derive(Serialize)]
@@ -77,6 +88,10 @@ pub struct PartView {
     normals: Vec<f32>,
     /// The face id of each triangle.
     faces: Vec<u32>,
+    /// Names the texture of a painted part.
+    paint: Option<String>,
+    /// Where each corner is on the texture.
+    uvs: Vec<f32>,
 }
 
 impl Document {
@@ -87,6 +102,7 @@ impl Document {
             editor: Editor::new(project.clone())?,
             path: Some(path),
             saved: project,
+            baked: Baked::default(),
         };
         Ok(())
     }
@@ -125,10 +141,16 @@ impl Document {
     }
 
     /// The parts as they would be after the commands, which are not applied.
-    pub fn preview(&self, commands: &[Command]) -> Result<Vec<PartView>, Error> {
+    pub fn preview(&mut self, commands: &[Command]) -> Result<Vec<PartView>, Error> {
         let mut editor = Editor::new(self.editor.project().clone())?;
         run(&mut editor, commands)?;
-        Ok(parts(editor.project()))
+        Ok(parts(editor.project(), &mut self.baked))
+    }
+
+    /// The RGBA pixels of a texture that a recent view or preview named.
+    pub fn texture(&self, paint: &str) -> Option<Vec<u8>> {
+        let pixels = self.baked.textures.get(paint)?.pixels.iter();
+        Some(pixels.flat_map(|&[r, g, b]| [r, g, b, 255]).collect())
     }
 
     /// The skeleton `time` seconds into a clip, or at rest without one, as it would be
@@ -217,14 +239,14 @@ impl Document {
         self.editor.redo();
     }
 
-    pub fn view(&self) -> View {
+    pub fn view(&mut self) -> View {
         let project = self.editor.project();
         View {
             path: self.path.clone(),
             unsaved: project != &self.saved,
             can_undo: self.editor.can_undo(),
             can_redo: self.editor.can_redo(),
-            parts: parts(project),
+            parts: parts(project, &mut self.baked),
             materials: project
                 .materials
                 .iter()
@@ -290,21 +312,42 @@ fn posed(project: &Project, clip: Option<&str>, time: f32) -> Result<Posed, Erro
     Ok(Posed { pose, matrices })
 }
 
-fn parts(project: &Project) -> Vec<PartView> {
+fn parts(project: &Project, baked: &mut Baked) -> Vec<PartView> {
     let surfaces = project.surfaces();
+    let mut sent = HashSet::new();
     let parts = project.parts.iter().map(|part| {
-        let material = project.materials.iter().find(|m| m.name == part.material);
+        let color = project
+            .materials
+            .iter()
+            .find(|m| m.name == part.material)
+            .expect("a valid project has every material it names")
+            .color;
+        let own: Vec<&Surface> = surfaces.iter().filter(|s| s.part == part.name).collect();
+        let paint = (!part.paint.is_empty()).then(|| {
+            let mut hasher = DefaultHasher::new();
+            format!("{part:?}{color:?}").hash(&mut hasher);
+            format!("{:x}", hasher.finish())
+        });
+        let texture = paint.as_ref().map(|key| {
+            sent.insert(key.clone());
+            let entry = baked.textures.entry(key.clone());
+            &*entry.or_insert_with(|| Texture::bake(part, &own))
+        });
+        let mut uvs = Vec::new();
         let mut positions = Vec::new();
         let mut normals = Vec::new();
         let mut faces = Vec::new();
         let mut joints = Vec::new();
         let mut weights = Vec::new();
-        for surface in surfaces.iter().filter(|s| s.part == part.name) {
+        for surface in own {
             for triangle in &surface.triangles {
                 faces.push(surface.face);
                 for &corner in triangle {
                     positions.extend(surface.points[corner]);
                     normals.extend(surface.normals[corner]);
+                    if let Some(texture) = texture {
+                        uvs.extend(texture.uvs(surface.face)[corner]);
+                    }
                     if !part.weights.is_empty()
                         && let Some((four, shares)) =
                             project.vertex_skin(part, surface.vertices[corner])
@@ -318,9 +361,7 @@ fn parts(project: &Project) -> Vec<PartView> {
         PartView {
             name: part.name.clone(),
             material: part.material.clone(),
-            color: material
-                .expect("a valid project has every material it names")
-                .color,
+            color,
             position: part.transform.position,
             rotation: part.transform.rotation,
             scale: part.transform.scale,
@@ -336,9 +377,16 @@ fn parts(project: &Project) -> Vec<PartView> {
             positions,
             normals,
             faces,
+            paint,
+            uvs,
         }
     });
-    parts.collect()
+    let parts = parts.collect();
+    baked
+        .textures
+        .retain(|key, _| sent.contains(key) || baked.sent.contains(key));
+    baked.sent = sent;
+    parts
 }
 
 #[cfg(test)]
@@ -422,6 +470,38 @@ mod tests {
         assert!(document.view().parts.is_empty());
         document.redo();
         assert_eq!(document.view().parts.len(), 1);
+    }
+
+    #[test]
+    fn paint_comes_with_a_texture_that_changes_only_with_the_part() {
+        let mut document = boxed();
+        document
+            .apply(&commands(
+                r#"[{"type":"duplicate_part","name":"Body","new_name":"Head"},
+                    {"type":"paint_fill","name":"Body","color":[0,0,1]}]"#,
+            ))
+            .unwrap();
+        let view = document.view();
+        let paint = view.parts[0].paint.clone().unwrap();
+        assert_eq!(
+            view.parts[0].uvs.len(),
+            view.parts[0].positions.len() / 3 * 2
+        );
+        assert!(view.parts[1].paint.is_none() && view.parts[1].uvs.is_empty());
+        let pixels = document.texture(&paint).unwrap();
+        assert!(pixels.chunks(4).any(|p| p == [0, 0, 255, 255]));
+
+        let dab = commands(
+            r#"[{"type":"paint_brush","name":"Head","color":[0,0,0],"points":[[0,0,0.5]],"radius":0.1}]"#,
+        );
+        let previewed = document.preview(&dab).unwrap();
+        assert_eq!(previewed[0].paint.as_ref(), Some(&paint));
+        assert!(
+            document
+                .texture(previewed[1].paint.as_ref().unwrap())
+                .is_some()
+        );
+        assert!(document.view().parts[1].paint.is_none());
     }
 
     #[test]

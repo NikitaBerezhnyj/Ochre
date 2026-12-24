@@ -7,6 +7,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use document::{Document, Loop, PartView, Posed, View};
 use ochre_core::{Command, Error};
+use tauri::ipc::Response;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 
 type Open<'a> = State<'a, Mutex<Document>>;
@@ -48,6 +49,14 @@ fn preview(document: Open, commands: Vec<Command>) -> Result<Vec<PartView>, Stri
     lock(&document)
         .preview(&commands)
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn texture(document: Open, paint: String) -> Result<Response, String> {
+    let pixels = lock(&document).texture(&paint);
+    pixels
+        .map(Response::new)
+        .ok_or_else(|| "that paint is gone".to_owned())
 }
 
 #[tauri::command]
@@ -129,6 +138,7 @@ fn main() {
             export,
             apply,
             preview,
+            texture,
             pose,
             pull_axis,
             loop_at,
