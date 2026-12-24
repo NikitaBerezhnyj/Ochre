@@ -366,3 +366,19 @@ fn a_smooth_part_is_shaded_without_steps() {
     assert!(flat <= 12, "{flat}");
     assert!(smooth > 40, "{smooth}");
 }
+
+#[test]
+fn paint_shows_where_it_was_put() {
+    let project = build(json!([
+        cube("block", "blue", 1.0, [0.0, 0.5, 0.0]),
+        // Towards the model's left and high up on the front.
+        {"type": "paint_brush", "name": "block", "color": RED,
+         "points": [[0.25, 0.25, 0.5]], "radius": 0.15},
+    ]));
+    let front = one(&project, View::Front);
+    let [left, top, right, bottom] = area(&front, 'r').unwrap();
+    assert!(left > SIZE / 2 && right < SIZE * 3 / 4 + 20, "{left} {right}");
+    assert!(bottom < SIZE / 2 && top > 20, "{top} {bottom}");
+    assert!(count(&front, 'b') > count(&front, 'r') * 5);
+    assert_eq!(area(&one(&project, View::Back), 'r'), None);
+}
