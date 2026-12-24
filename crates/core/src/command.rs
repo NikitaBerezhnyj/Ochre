@@ -207,7 +207,9 @@ pub enum Command {
     /// tall from the floor to the top of its head. Only for a project without bones.
     AddSkeleton { preset: Preset, height: f32 },
     /// A named movement such as walk, `length` seconds long, without keyframes yet. A
-    /// looping clip goes on from its last keyframe to its first.
+    /// looping clip goes on from its last keyframe to its first, so it needs no keyframe
+    /// at `length`. Godot loops an imported clip only if its name ends in `-loop`, which
+    /// it then drops from the name.
     AddClip {
         name: String,
         length: f32,

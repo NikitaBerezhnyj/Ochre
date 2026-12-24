@@ -74,6 +74,18 @@ fn bounds(project: &Project, clip: &str, time: f32) -> [[f32; 3]; 2] {
     })
 }
 
+/// Where the bones and the model should be at these moments.
+fn poses(project: &Project, times: &[(&str, f32)]) -> Vec<Value> {
+    times
+        .iter()
+        .map(|&(clip, time)| {
+            let heads = project.posed_heads(&project.clip(clip).unwrap().pose_at(time));
+            json!({"clip": clip, "time": time, "heads": heads,
+                   "bounds": bounds(project, clip, time)})
+        })
+        .collect()
+}
+
 fn godot(dir: &Path, args: &[&str]) -> String {
     let program = std::env::var_os("GODOT").map_or_else(|| GODOT.into(), PathBuf::from);
     assert!(
@@ -126,13 +138,6 @@ fn a_character_arrives_with_its_skeleton_and_clips() {
         ("wave", 0.8),
         ("rest pose", 0.0),
     ];
-    let poses: Vec<Value> = times
-        .map(|(clip, time)| {
-            let heads = model.posed_heads(&model.clip(clip).unwrap().pose_at(time));
-            json!({"clip": clip, "time": time, "heads": heads,
-                   "bounds": bounds(&model, clip, time)})
-        })
-        .into();
     check(
         "character",
         &model,
@@ -143,7 +148,39 @@ fn a_character_arrives_with_its_skeleton_and_clips() {
             // Two materials on the skinned mesh, one on the part bound to nothing.
             "surfaces": 3,
             "materials": {"skin": [0.8, 0.6, 0.5], "cloth": [0.2, 0.3, 0.7]},
-            "poses": poses,
+            "poses": poses(&model, &times),
+        }),
+    );
+}
+
+/// The character an AI built through MCP.
+#[test]
+fn the_example_character_arrives_walking() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/character.ochre");
+    let model = Project::load(&file).unwrap();
+    let bones: Vec<_> = model.skeleton.iter().map(|b| &b.name).collect();
+    for name in ["idle", "walk"] {
+        assert!(model.clip(name).unwrap().looping, "{name} does not loop");
+    }
+    // The first two must differ, which the script checks.
+    let times = [
+        ("walk", 0.0),
+        ("walk", 0.4),
+        ("walk", 0.5),
+        ("idle", 0.0),
+        ("idle", 1.2),
+    ];
+    check(
+        "example",
+        &model,
+        json!({
+            "bones": bones,
+            "clips": {"idle": 2.4, "walk": 0.8},
+            "triangles": triangles(&model),
+            "surfaces": model.materials.len(),
+            "materials": model.materials.iter().map(|m| (&m.name, m.color))
+                .collect::<std::collections::BTreeMap<_, _>>(),
+            "poses": poses(&model, &times),
         }),
     );
 }

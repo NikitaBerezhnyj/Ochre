@@ -94,7 +94,7 @@
 
 ## test: full character
 
-- [ ] test: build and animate a character through MCP only
+- [x] test: build and animate a character through MCP only
   - Do: act as a user's AI: using only the MCP tools, build a low-poly humanoid with idle and walk clips, look at the renders, export GLB and load it in Godot. Fix every defect, confusing error and missing command that gets in the way. Keep the project as `examples/character.ochre`.
   - Done when: the example looks like a walking character in the contact sheet and passes the Godot assertions.
   - Check: `cargo test -p ochre-export --test godot_glb`

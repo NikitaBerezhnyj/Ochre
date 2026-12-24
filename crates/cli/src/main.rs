@@ -106,7 +106,7 @@ fn run(action: Action) -> Result<String, Error> {
             Ok(format!("created {}", file.display()))
         }
         Action::Inspect { file, part } => {
-            inspect::inspect(&load(&file)?, part.as_deref()).map(|summary| summary.to_json())
+            inspect::inspect(&load(&file)?, part.as_deref(), None).map(|summary| summary.to_json())
         }
         Action::Apply { file, json } => {
             let (count, live) = apply(&file, parse(&read(json)?)?)?;
@@ -205,7 +205,10 @@ fn sheet(
 }
 
 fn frame_times(times: &[f32]) -> String {
-    let times: Vec<_> = times.iter().map(f32::to_string).collect();
+    let times: Vec<_> = times
+        .iter()
+        .map(|t| ((t * 1e3).round() / 1e3).to_string())
+        .collect();
     format!("frames at {} s", times.join(", "))
 }
 

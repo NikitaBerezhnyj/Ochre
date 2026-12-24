@@ -160,6 +160,13 @@ fn creates_changes_inspects_and_renders_a_model() {
         result["content"][1]["text"],
         "frames at 0, 0.25, 0.5, 0.75 s"
     );
+    let posed: Value =
+        serde_json::from_str(&server.ok("inspect", json!({"clip": "bow", "time": 0.5}))).unwrap();
+    assert_eq!(posed["bones"][3]["name"], "Neck");
+    assert_eq!(posed["bones"][3]["head"], json!([0.0, 1.60785, 0.12]));
+    assert_ne!(posed["bounds"], summary["bounds"]);
+    let error = server.fails("inspect", json!({"time": 0.5}));
+    assert!(error.contains("name the clip"), "{error}");
     let error = server.fails("render_clip", json!({"clip": "run"}));
     assert!(error.contains("bow"), "{error}");
 
