@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
-import type { Command, Part, Vector } from "./document";
+import { nearest } from "./animation";
+import type { Bone, Command, Part, Vector } from "./document";
 
 // The light of crates/render, so that the window looks like the images an AI gets.
 const vertexShader = `
@@ -34,6 +35,22 @@ export type Events = {
   preview: (commands: Command[]) => void;
   /** A drag ended; null means that nothing changed. */
   commit: (commands: Command[] | null) => void;
+  /** A click while posing; `part` is set when a part was hit instead of a joint. */
+  pickBone: (bone: string | null, part: string | null) => void;
+  /** The commands that give the selected bone this rotation. */
+  turn: (rotation: Vector) => Command[];
+};
+
+/** The skeleton as it is posed, which puts the viewport into posing. */
+export type Rig = {
+  bones: Bone[];
+  /** One per bone. */
+  matrices: number[][];
+  selected: string | null;
+  /** Of the selected bone, in degrees. */
+  rotation: Vector;
+  /** Whether the selected bone can be turned now. */
+  posable: boolean;
 };
 
 type Pull = {
@@ -58,16 +75,31 @@ export function createViewport(container: HTMLElement, events: Events) {
   scene.add(new THREE.GridHelper(10, 20, "#6b6252", "#353027"));
   const model = new THREE.Group();
   const outline = new THREE.Group();
-  scene.add(model, outline);
+  const joints = new THREE.Group();
+  scene.add(model, outline, joints);
 
   const camera = new THREE.PerspectiveCamera(35, 1, 0.01, 1000);
   const controls = new OrbitControls(camera, canvas);
 
+  const dot = document.createElement("canvas");
+  dot.width = dot.height = 32;
+  const paint = dot.getContext("2d")!;
+  paint.arc(16, 16, 12, 0, 2 * Math.PI);
+  paint.fillStyle = "#fff";
+  paint.fill();
+  paint.lineWidth = 4;
+  paint.strokeStyle = "#070605";
+  paint.stroke();
+  const roundDot = new THREE.CanvasTexture(dot);
+
   // The gizmo drags a stand-in, because the meshes are replaced while it is dragged.
+  // The hinge gives it the axes of the parent bone, which a pose turns about.
+  const hinge = new THREE.Object3D();
   const proxy = new THREE.Object3D();
   // ochre-core turns about X, then Y, then Z.
   proxy.rotation.order = "ZYX";
-  scene.add(proxy);
+  hinge.add(proxy);
+  scene.add(hinge);
   const gizmo = new TransformControls(camera, canvas);
   gizmo.setTranslationSnap(0.01);
   gizmo.setRotationSnap(THREE.MathUtils.degToRad(5));
@@ -78,6 +110,9 @@ export function createViewport(container: HTMLElement, events: Events) {
   let faces: number[] = [];
   let tool: Tool = "move";
   let turning: Command[] | null = null;
+  let rig: Rig | null = null;
+  /** The rotation the dragged bone started with. */
+  let turnedFrom: Vector = [0, 0, 0];
   let pull: Pull | null = null;
 
   let pending = 0;
@@ -103,6 +138,12 @@ export function createViewport(container: HTMLElement, events: Events) {
 
   /** What the gizmo has done to the part, or null if it is back where it was. */
   function moved(): Command[] | null {
+    if (rig) {
+      const { x, y, z } = proxy.rotation;
+      const degrees = [x, y, z].map(THREE.MathUtils.radToDeg) as Vector;
+      const rotation = nearest(degrees, turnedFrom);
+      return rotation.some((value, i) => Math.abs(value - turnedFrom[i]) > 0.001) ? events.turn(rotation) : null;
+    }
     const command: Command = { type: "set_part_transform", name: selected!.name };
     let now: number[] = [];
     let before: number[] = [];
@@ -127,6 +168,9 @@ export function createViewport(container: HTMLElement, events: Events) {
   }
 
   gizmo.addEventListener("dragging-changed", (event) => (controls.enabled = !event.value));
+  gizmo.addEventListener("mouseDown", () => {
+    if (rig) turnedFrom = [...rig.rotation];
+  });
   gizmo.addEventListener("objectChange", () => {
     turning = moved();
     // Back at the start there is nothing to apply, but the last preview must still go.
@@ -154,8 +198,24 @@ export function createViewport(container: HTMLElement, events: Events) {
     return { part: hit.object.name, face: hit.object.userData.faces[hit.faceIndex!] as number, point: hit.point };
   }
 
+  /** The joint drawn within a few pixels of the pointer. */
+  function jointAt(event: PointerEvent) {
+    const box = canvas.getBoundingClientRect();
+    let found: string | null = null;
+    let reach = 10;
+    rig!.bones.forEach((bone, i) => {
+      const at = headOf(bone, i).project(camera);
+      const away = Math.hypot(
+        box.left + ((at.x + 1) / 2) * box.width - event.clientX,
+        box.top + ((1 - at.y) / 2) * box.height - event.clientY,
+      );
+      if (away < reach) [found, reach] = [bone.name, away];
+    });
+    return found;
+  }
+
   function selectedFaceAt(event: PointerEvent) {
-    if (tool !== "pull" || !selected) return null;
+    if (rig || tool !== "pull" || !selected) return null;
     const hit = hitAt(event);
     return hit && hit.part === selected.name && faces.includes(hit.face) ? hit : null;
   }
@@ -265,9 +325,64 @@ export function createViewport(container: HTMLElement, events: Events) {
     ) {
       return;
     }
+    const joint = rig && jointAt(event);
+    if (joint) return events.pickBone(joint, null);
     const hit = hitAt(event);
-    events.pick(hit?.part ?? null, hit?.face ?? null, event.shiftKey);
+    if (rig) events.pickBone(model.getObjectByName(hit?.part ?? "")?.userData.bone ?? null, hit?.part ?? null);
+    else events.pick(hit?.part ?? null, hit?.face ?? null, event.shiftKey);
   });
+
+  function matrixOf(bone: string | null) {
+    const index = rig?.bones.findIndex((b) => b.name === bone) ?? -1;
+    const matrix = new THREE.Matrix4();
+    return index < 0 || !rig!.matrices[index] ? matrix : matrix.fromArray(rig!.matrices[index]);
+  }
+
+  const headOf = (bone: Bone, index: number) => {
+    const head = new THREE.Vector3(...bone.head);
+    const matrix = rig!.matrices[index];
+    return matrix ? head.applyMatrix4(new THREE.Matrix4().fromArray(matrix)) : head;
+  };
+
+  /** Moves every part with its bone, or back to rest. */
+  function pose() {
+    for (const mesh of model.children) {
+      mesh.matrixAutoUpdate = false;
+      mesh.matrix.copy(matrixOf(mesh.userData.bone));
+      mesh.matrixWorldNeedsUpdate = true;
+    }
+    model.updateMatrixWorld(true);
+  }
+
+  function skeleton() {
+    clear(joints);
+    if (!rig) return;
+    const heads = rig.bones.map(headOf);
+    const links = rig.bones.flatMap((bone, i) => {
+      const parent = rig!.bones.findIndex((b) => b.name === bone.parent);
+      return parent < 0 ? [] : [heads[parent], heads[i]];
+    });
+    const above = { depthTest: false, transparent: true };
+    const lines = new THREE.LineSegments(
+      new THREE.BufferGeometry().setFromPoints(links),
+      new THREE.LineBasicMaterial({ color: "#aca59a", ...above }),
+    );
+    lines.renderOrder = 1;
+    joints.add(lines);
+    for (const chosen of [false, true]) {
+      const points = heads.filter((_, i) => (rig!.bones[i].name === rig!.selected) === chosen);
+      const material = new THREE.PointsMaterial({
+        color: chosen ? ACCENT : "#f3f0ea",
+        map: roundDot,
+        size: (chosen ? 16 : 11) * window.devicePixelRatio,
+        sizeAttenuation: false,
+        ...above,
+      });
+      const dots = new THREE.Points(new THREE.BufferGeometry().setFromPoints(points), material);
+      dots.renderOrder = chosen ? 3 : 2;
+      joints.add(dots);
+    }
+  }
 
   function clear(group: THREE.Group) {
     for (const child of group.children as THREE.Mesh<THREE.BufferGeometry, THREE.Material>[]) {
@@ -279,13 +394,18 @@ export function createViewport(container: HTMLElement, events: Events) {
 
   function highlight() {
     clear(outline);
-    const mesh = model.children.find((child) => child.name === selected?.name) as THREE.Mesh | undefined;
-    if (mesh) {
+    const meshes = (model.children as THREE.Mesh[]).filter((mesh) =>
+      rig ? !!rig.selected && mesh.userData.bone === rig.selected : mesh.name === selected?.name,
+    );
+    for (const mesh of meshes) {
       // The faint second pass shows a part that others hide.
       for (const [opacity, depthTest] of [[1, true], [0.3, false]] as const) {
         const material = new THREE.LineBasicMaterial({ color: ACCENT, transparent: true, opacity, depthTest });
-        outline.add(new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 1), material));
+        const lines = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 1), material);
+        lines.applyMatrix4(mesh.matrix);
+        outline.add(lines);
       }
+      if (rig) continue;
       const chosen: number[] = [];
       const positions = mesh.geometry.getAttribute("position").array;
       (mesh.userData.faces as number[]).forEach((face, triangle) => {
@@ -328,16 +448,31 @@ export function createViewport(container: HTMLElement, events: Events) {
       const mesh = new THREE.Mesh(geometry, material);
       mesh.name = part.name;
       mesh.userData.faces = part.faces;
+      mesh.userData.bone = part.bone;
       model.add(mesh);
     }
+    pose();
     highlight();
   }
 
-  /** Puts the gizmo where the selected part is. */
+  /** Puts the gizmo where the selected part or bone is. */
   function place() {
-    if (!selected || tool === "pull") {
+    hinge.position.set(0, 0, 0);
+    hinge.quaternion.identity();
+    const index = rig?.bones.findIndex((b) => b.name === rig!.selected) ?? -1;
+    if (rig ? index < 0 || !rig.posable : !selected || tool === "pull") {
       gizmo.detach();
-    } else {
+    } else if (rig) {
+      const bone = rig.bones[index];
+      hinge.position.copy(headOf(bone, index));
+      hinge.quaternion.setFromRotationMatrix(matrixOf(bone.parent));
+      proxy.position.set(0, 0, 0);
+      const [x, y, z] = rig.rotation.map(THREE.MathUtils.degToRad);
+      proxy.rotation.set(x, y, z);
+      proxy.scale.set(1, 1, 1);
+      gizmo.setMode("rotate");
+      gizmo.attach(proxy);
+    } else if (selected && tool !== "pull") {
       proxy.position.set(...selected.position);
       const [x, y, z] = selected.rotation.map(THREE.MathUtils.degToRad);
       proxy.rotation.set(x, y, z);
@@ -353,6 +488,15 @@ export function createViewport(container: HTMLElement, events: Events) {
     faces = chosen;
     tool = using;
     place();
+    highlight();
+  }
+
+  function setRig(next: Rig | null) {
+    rig = next;
+    pose();
+    skeleton();
+    // A drag owns the gizmo until it ends.
+    if (!gizmo.dragging) place();
     highlight();
   }
 
@@ -399,9 +543,11 @@ export function createViewport(container: HTMLElement, events: Events) {
     controls.dispose();
     clear(model);
     clear(outline);
+    clear(joints);
+    roundDot.dispose();
     renderer.dispose();
     canvas.remove();
   }
 
-  return { show, select, restore, dragging, cancel, frame, dispose };
+  return { show, select, setRig, restore, dragging, cancel, frame, dispose };
 }

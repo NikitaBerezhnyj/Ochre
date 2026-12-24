@@ -179,27 +179,12 @@
 
   input:not([type="color"]),
   select {
-    box-sizing: border-box;
     width: 100%;
-    min-height: 34px;
-    padding: 0 10px;
-    border: 0;
-    border-radius: 10px;
-    background: var(--raised);
-    color: inherit;
-    font: inherit;
-    user-select: text;
   }
 
   select:disabled {
     background: transparent;
     color: #8a8378;
-  }
-
-  input:focus-visible,
-  select:focus-visible {
-    outline: 2px solid var(--text);
-    outline-offset: -2px;
   }
 
   .swatches {
