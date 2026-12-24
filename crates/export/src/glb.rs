@@ -301,16 +301,7 @@ impl Buffer {
                 tangents.extend(tangent(*normal));
             }
             for &vertex in &surface.vertices {
-                if let Some(bone) = &part.bone {
-                    let (mut four, mut share) = ([0u16; 4], [0.0f32; 4]);
-                    match part.weights.get(vertex) {
-                        None => (four[0], share[0]) = (joint(project, bone) as u16, 1.0),
-                        Some(of_vertex) => {
-                            for (slot, (bone, &weight)) in of_vertex.iter().enumerate() {
-                                (four[slot], share[slot]) = (joint(project, bone) as u16, weight);
-                            }
-                        }
-                    }
+                if let Some((four, share)) = project.vertex_skin(part, vertex) {
                     joints.push(four);
                     weights.extend(share);
                 }

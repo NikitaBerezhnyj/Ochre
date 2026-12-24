@@ -147,6 +147,26 @@ pub(crate) fn bend(
 }
 
 impl Project {
+    /// What carries one vertex of a part, as graphics cards and model files want it: four
+    /// indices into the skeleton with their shares, the unused ones 0. None for a part on
+    /// no bone.
+    pub fn vertex_skin(&self, part: &Part, vertex: usize) -> Option<([u16; 4], [f32; 4])> {
+        let index = |name: &str| {
+            let found = self.skeleton.iter().position(|b| b.name == name);
+            found.expect("a valid project has every bone it names") as u16
+        };
+        let (mut joints, mut shares) = ([0; 4], [0.0; 4]);
+        match part.weights.get(vertex) {
+            None => (joints[0], shares[0]) = (index(part.bone.as_deref()?), 1.0),
+            Some(weights) => {
+                for (slot, (bone, &weight)) in weights.iter().enumerate() {
+                    (joints[slot], shares[slot]) = (index(bone), weight);
+                }
+            }
+        }
+        Some((joints, shares))
+    }
+
     /// The bones a part bends between, from the top of the chain down; none for a part
     /// bound rigidly.
     pub fn bending_bones(&self, part: &Part) -> Vec<&str> {
