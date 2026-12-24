@@ -111,8 +111,9 @@ export function createViewport(container: HTMLElement, events: Events) {
   let tool: Tool = "move";
   let turning: Command[] | null = null;
   let rig: Rig | null = null;
-  /** The rotation the dragged bone started with. */
+  /** The rotation of the dragged bone at the start and now. */
   let turnedFrom: Vector = [0, 0, 0];
+  let turnedTo: Vector = turnedFrom;
   let pull: Pull | null = null;
 
   let pending = 0;
@@ -141,8 +142,12 @@ export function createViewport(container: HTMLElement, events: Events) {
     if (rig) {
       const { x, y, z } = proxy.rotation;
       const degrees = [x, y, z].map(THREE.MathUtils.radToDeg) as Vector;
-      const rotation = nearest(degrees, turnedFrom);
-      return rotation.some((value, i) => Math.abs(value - turnedFrom[i]) > 0.001) ? events.turn(rotation) : null;
+      // A turn past 180 degrees is followed step by step to keep its direction. Shorter
+      // ones are not: near 90 degrees of Y the steps can wander onto wild angles.
+      // The typings leave out how far the gizmo has turned.
+      const { rotationAngle } = gizmo as unknown as { rotationAngle: number };
+      turnedTo = nearest(degrees, Math.abs(rotationAngle) > Math.PI ? turnedTo : turnedFrom);
+      return turnedTo.some((value, i) => Math.abs(value - turnedFrom[i]) > 0.001) ? events.turn(turnedTo) : null;
     }
     const command: Command = { type: "set_part_transform", name: selected!.name };
     let now: number[] = [];
@@ -169,7 +174,7 @@ export function createViewport(container: HTMLElement, events: Events) {
 
   gizmo.addEventListener("dragging-changed", (event) => (controls.enabled = !event.value));
   gizmo.addEventListener("mouseDown", () => {
-    if (rig) turnedFrom = [...rig.rotation];
+    if (rig) turnedFrom = turnedTo = [...rig.rotation];
   });
   gizmo.addEventListener("objectChange", () => {
     turning = moved();
@@ -495,8 +500,8 @@ export function createViewport(container: HTMLElement, events: Events) {
     rig = next;
     pose();
     skeleton();
-    // A drag owns the gizmo until it ends.
-    if (!gizmo.dragging) place();
+    // A drag owns the gizmo until it ends; a cancelled one has no axis left.
+    if (!gizmo.dragging || !gizmo.axis) place();
     highlight();
   }
 
