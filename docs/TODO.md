@@ -113,7 +113,7 @@
 
 ## feat: smooth joints
 
-- [ ] feat: bend parts smoothly at joints
+- [x] feat: bend parts smoothly at joints
   - Do: skin weights per vertex (up to 4 bones, normalised) with rigid binding still the default. A command that binds a part to a chain of bones with automatic weights and a blend width, so one continuous arm or leg bends at the elbow or knee. Pose evaluation, both renderers, GLB export and the window (a "Bend smoothly" control in the side panel) use them. Mesh operations keep weights sensible on new vertices. Record the decision in docs/adr/.
   - Done when: a bent limb has no gap or hard fold in a render, and Godot shows the same vertex positions in a pose.
   - Check: `cargo test -p ochre-core --test weights`

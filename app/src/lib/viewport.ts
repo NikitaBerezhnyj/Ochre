@@ -208,7 +208,10 @@ export function createViewport(container: HTMLElement, events: Events) {
   function hitAt(event: PointerEvent) {
     const hit = rayAt(event).intersectObjects(model.children)[0];
     if (!hit) return null;
-    return { part: hit.object.name, face: hit.object.userData.faces[hit.faceIndex!] as number, point: hit.point };
+    const mesh = hit.object as THREE.Mesh;
+    const part = mesh.userData.part as Part;
+    const bone = rig && part.bends.length ? boneAt(mesh, hit.faceIndex!) : part.bone;
+    return { part: part.name, face: part.faces[hit.faceIndex!], point: hit.point, bone };
   }
 
   /** The joint drawn within a few pixels of the pointer. */
@@ -378,10 +381,53 @@ export function createViewport(container: HTMLElement, events: Events) {
     const joint = rig && jointAt(event);
     if (joint) return events.pickBone(joint, null);
     const hit = hitAt(event);
-    if (rig) events.pickBone(model.getObjectByName(hit?.part ?? "")?.userData.bone ?? null, hit?.part ?? null);
+    if (rig) events.pickBone(hit?.bone ?? null, hit?.part ?? null);
     else if (tool === "cut" && hit) events.cut(hit.part, hit.face, hit.point.toArray());
     else events.pick(hit?.part ?? null, hit?.face ?? null, event.shiftKey);
   });
+
+  /** The bone that carries most of one triangle of a bending part. */
+  function boneAt(mesh: THREE.Mesh, triangle: number) {
+    const { joints, weights } = mesh.userData.part as Part;
+    const sums = new Map<number, number>();
+    for (let i = triangle * 12; i < triangle * 12 + 12; i++) {
+      sums.set(joints[i], (sums.get(joints[i]) ?? 0) + weights[i]);
+    }
+    const most = [...sums].sort((a, b) => b[1] - a[1])[0];
+    return rig!.bones[most[0]].name;
+  }
+
+  /** Whether a bone moves a mesh. */
+  const carries = (mesh: THREE.Object3D, bone: string) => {
+    const part = mesh.userData.part as Part;
+    return part.bends.length ? part.bends.includes(bone) : part.bone === bone;
+  };
+
+  /** Puts each corner of a bending part where its bones take it, blended as in ochre-core. */
+  function bend(mesh: THREE.Mesh) {
+    const { positions, normals, joints, weights } = mesh.userData.part as Part;
+    const point = mesh.geometry.getAttribute("position");
+    const facing = mesh.geometry.getAttribute("normal");
+    const blended = new THREE.Matrix4();
+    const turn = new THREE.Matrix3();
+    const vector = new THREE.Vector3();
+    for (let corner = 0; corner < point.count; corner++) {
+      const sum = new Array(16).fill(0);
+      for (let i = corner * 4; i < corner * 4 + 4; i++) {
+        const matrix = rig?.matrices[joints[i]] ?? blended.identity().elements;
+        for (let e = 0; e < 16; e++) sum[e] += matrix[e] * weights[i];
+      }
+      blended.fromArray(sum);
+      vector.fromArray(positions, corner * 3).applyMatrix4(blended);
+      point.setXYZ(corner, vector.x, vector.y, vector.z);
+      vector.fromArray(normals, corner * 3).applyMatrix3(turn.setFromMatrix4(blended)).normalize();
+      facing.setXYZ(corner, vector.x, vector.y, vector.z);
+    }
+    point.needsUpdate = facing.needsUpdate = true;
+    // Picking goes by these, which would otherwise stay where the part rested.
+    mesh.geometry.computeBoundingBox();
+    mesh.geometry.computeBoundingSphere();
+  }
 
   function matrixOf(bone: string | null) {
     const index = rig?.bones.findIndex((b) => b.name === bone) ?? -1;
@@ -395,11 +441,14 @@ export function createViewport(container: HTMLElement, events: Events) {
     return matrix ? head.applyMatrix4(new THREE.Matrix4().fromArray(matrix)) : head;
   };
 
-  /** Moves every part with its bone, or back to rest. */
+  /** Moves every part with its bones, or back to rest. */
   function pose() {
-    for (const mesh of model.children) {
+    for (const mesh of model.children as THREE.Mesh[]) {
+      const part = mesh.userData.part as Part;
+      const bending = part.bends.length > 0;
+      if (bending) bend(mesh);
       mesh.matrixAutoUpdate = false;
-      mesh.matrix.copy(matrixOf(mesh.userData.bone));
+      mesh.matrix.copy(matrixOf(bending ? null : part.bone));
       mesh.matrixWorldNeedsUpdate = true;
     }
     model.updateMatrixWorld(true);
@@ -446,7 +495,7 @@ export function createViewport(container: HTMLElement, events: Events) {
   /** The sides of the faces, which flat ones beside each other would otherwise hide. */
   function borders(mesh: THREE.Mesh) {
     const positions = mesh.geometry.getAttribute("position").array;
-    const faces = mesh.userData.faces as number[];
+    const faces = (mesh.userData.part as Part).faces;
     // A side that two triangles of one face share is inside that face.
     const sides = new Map<string, number[] | null>();
     faces.forEach((face, triangle) => {
@@ -476,7 +525,7 @@ export function createViewport(container: HTMLElement, events: Events) {
       return draw();
     }
     const meshes = (model.children as THREE.Mesh[]).filter((mesh) =>
-      rig ? !!rig.selected && mesh.userData.bone === rig.selected : mesh.name === selected?.name,
+      rig ? !!rig.selected && carries(mesh, rig.selected) : mesh.name === selected?.name,
     );
     for (const mesh of meshes) {
       // The faint second pass shows a part that others hide.
@@ -489,7 +538,7 @@ export function createViewport(container: HTMLElement, events: Events) {
       if (rig) continue;
       const chosen: number[] = [];
       const positions = mesh.geometry.getAttribute("position").array;
-      (mesh.userData.faces as number[]).forEach((face, triangle) => {
+      (mesh.userData.part as Part).faces.forEach((face, triangle) => {
         if (faces.includes(face)) chosen.push(...positions.slice(triangle * 9, triangle * 9 + 9));
       });
       if (chosen.length) {
@@ -529,8 +578,7 @@ export function createViewport(container: HTMLElement, events: Events) {
       });
       const mesh = new THREE.Mesh(geometry, material);
       mesh.name = part.name;
-      mesh.userData.faces = part.faces;
-      mesh.userData.bone = part.bone;
+      mesh.userData.part = part;
       model.add(mesh);
     }
     pose();

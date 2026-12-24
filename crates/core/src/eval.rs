@@ -57,7 +57,8 @@ impl Project {
         bones.map(|bone| self.frame(bone, pose).matrix()).collect()
     }
 
-    /// Every face of every part, each moved by the bone it is bound to.
+    /// Every face of every part, each moved by the bone it is bound to, or bent by the
+    /// bones its vertices are weighted to.
     pub fn posed_surfaces(&self, pose: &Pose) -> Vec<Surface<'_>> {
         let frames: HashMap<&str, Frame> = self
             .skeleton
@@ -76,10 +77,21 @@ impl Project {
                 .bone
                 .as_ref()
                 .map_or(Frame::ORIGIN, |bone| frames[bone.as_str()]);
-            let vertices: Vec<_> = part
+            let resting: Vec<_> = part
                 .vertices
                 .iter()
-                .map(|&v| frame.carry(place(&part.transform, v)))
+                .map(|&v| place(&part.transform, v))
+                .collect();
+            let vertices: Vec<_> = resting
+                .iter()
+                .enumerate()
+                .map(|(i, &p)| match part.weights.get(i) {
+                    None => frame.carry(p),
+                    // Linear blend skinning, as the game engines do it.
+                    Some(weights) => weights.iter().fold([0.0; 3], |sum, (bone, weight)| {
+                        add(sum, frames[bone.as_str()].carry(p).map(|c| c * weight))
+                    }),
+                })
                 .collect();
             let mirrored = part.transform.scale.iter().product::<f32>() < 0.0;
             let faces: Vec<Vec<usize>> = part
@@ -96,6 +108,9 @@ impl Project {
             let first = surfaces.len();
             for (face, corners) in part.faces.iter().zip(&faces) {
                 let points: Vec<_> = corners.iter().map(|&v| vertices[v]).collect();
+                // A bent face is covered the way it is at rest, as an exported one is.
+                let rest: Vec<_> = corners.iter().map(|&v| resting[v]).collect();
+                let triangles = triangulate(&rest, unit(normal(&rest)));
                 let normal = unit(normal(&points));
                 surfaces.push(Surface {
                     part: &part.name,
@@ -103,7 +118,7 @@ impl Project {
                     color,
                     normal,
                     normals: vec![normal; points.len()],
-                    triangles: triangulate(&points, normal),
+                    triangles,
                     points,
                     vertices: corners.clone(),
                 });
@@ -171,7 +186,7 @@ impl Frame {
     }
 }
 
-fn place(t: &Transform, v: [f32; 3]) -> [f32; 3] {
+pub(crate) fn place(t: &Transform, v: [f32; 3]) -> [f32; 3] {
     let turned = rotate(std::array::from_fn(|a| v[a] * t.scale[a]), t.rotation);
     std::array::from_fn(|a| turned[a] + t.position[a])
 }

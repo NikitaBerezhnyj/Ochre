@@ -186,6 +186,51 @@ fn the_example_character_arrives_walking() {
 }
 
 #[test]
+fn a_bent_limb_arrives_bending_the_same_way() {
+    let bone = |name: &str, parent: Option<&str>, y: f32| json!({"type": "add_bone", "name": name, "parent": parent, "head": [0.0, y, 0.0]});
+    let model = project(json!([
+        {"type": "add_material", "name": "skin", "color": [0.8, 0.6, 0.5]},
+        bone("upper", None, 1.6),
+        bone("lower", Some("upper"), 1.0),
+        bone("hand", Some("lower"), 0.4),
+        {"type": "add_box", "name": "arm", "material": "skin",
+         "size": [0.2, 1.4, 0.2], "position": [0.0, 0.9, 0.0]},
+        {"type": "loop_cut", "name": "arm", "edge": {"axis": "y", "position": 0.0}, "cuts": 13},
+        {"type": "bend_part", "name": "arm", "bones": ["upper", "lower", "hand"]},
+        {"type": "add_clip", "name": "flex", "length": 1.0},
+        {"type": "set_keyframe", "clip": "flex", "time": 0.0, "pose": {"lower": {}}},
+        {"type": "set_keyframe", "clip": "flex", "time": 0.5, "pose": {
+            "upper": {"rotation": [20, 30, 40]},
+            "lower": {"rotation": [-90, 45, 10]},
+            "hand": {"rotation": [30, -20, -50]},
+        }},
+    ]));
+    let clip = model.clip("flex").unwrap();
+    let moved = model.posed_surfaces(&clip.pose_at(0.5));
+    let points: Vec<_> = model
+        .surfaces()
+        .iter()
+        .zip(&moved)
+        .flat_map(|(rest, posed)| rest.points.iter().zip(&posed.points))
+        .map(|(rest, posed)| json!([rest, posed]))
+        .collect();
+    let times = [("flex", 0.0), ("flex", 0.5)];
+    check(
+        "bent",
+        &model,
+        json!({
+            "bones": ["upper", "lower", "hand"],
+            "clips": {"flex": 1.0},
+            "triangles": triangles(&model),
+            "surfaces": 1,
+            "materials": {"skin": [0.8, 0.6, 0.5]},
+            "poses": poses(&model, &times),
+            "bent": {"clip": "flex", "time": 0.5, "points": points},
+        }),
+    );
+}
+
+#[test]
 fn smooth_normals_arrive_as_exported() {
     let model = project(json!([
         {"type": "add_material", "name": "stone", "color": [0.5, 0.5, 0.5]},

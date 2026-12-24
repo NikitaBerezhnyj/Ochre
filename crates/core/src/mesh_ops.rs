@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Face, Part};
+use crate::{Error, Face, Part, skin};
 
 type Vector = [f32; 3];
 
@@ -173,7 +173,13 @@ pub(crate) fn inset_faces(part: &mut Part, faces: &Faces, amount: f32) -> Result
             .map_err(|e| Error::new(format!("face {}: {e}", part.faces[i].id)))?;
         let first = part.vertices.len();
         let count = inner.len();
+        let copied: Vec<_> = part.faces[i]
+            .vertices
+            .iter()
+            .filter_map(|&v| skin::average(part, &[v]))
+            .collect();
         part.vertices.extend(inner);
+        part.weights.extend(copied);
         let outer = std::mem::replace(
             &mut part.faces[i].vertices,
             (first..first + count).collect(),
@@ -249,6 +255,7 @@ pub(crate) fn bevel(part: &mut Part, amount: f32) -> Result<(), Error> {
     let sides = check_bevellable(part)?;
 
     let mut vertices = Vec::new();
+    let mut weights = Vec::new();
     // For each face, the new index of each of its old vertices.
     let mut corners = Vec::new();
     for face in &part.faces {
@@ -257,6 +264,11 @@ pub(crate) fn bevel(part: &mut Part, amount: f32) -> Result<(), Error> {
         let new = (vertices.len()..).zip(&face.vertices);
         corners.push(new.map(|(i, &v)| (v, i)).collect::<HashMap<_, _>>());
         vertices.extend(inner);
+        weights.extend(
+            face.vertices
+                .iter()
+                .filter_map(|&v| skin::average(part, &[v])),
+        );
     }
 
     let mut added = Vec::new();
@@ -297,6 +309,7 @@ pub(crate) fn bevel(part: &mut Part, amount: f32) -> Result<(), Error> {
         }
     }
     part.vertices = vertices;
+    part.weights = weights;
     for face in added {
         push_face(part, face);
     }
@@ -415,11 +428,15 @@ fn extrude_region(part: &mut Part, region: &[usize], distance: f32) -> Result<()
 
     let mut moved = HashMap::new();
     for &i in region {
-        for v in &mut part.faces[i].vertices {
-            *v = *moved.entry(*v).or_insert_with(|| {
-                part.vertices.push(add(part.vertices[*v], offset));
-                part.vertices.len() - 1
-            });
+        for corner in 0..part.faces[i].vertices.len() {
+            let v = part.faces[i].vertices[corner];
+            if let std::collections::hash_map::Entry::Vacant(entry) = moved.entry(v) {
+                entry.insert(part.vertices.len());
+                let copied = skin::average(part, &[v]);
+                part.weights.extend(copied);
+                part.vertices.push(add(part.vertices[v], offset));
+            }
+            part.faces[i].vertices[corner] = moved[&v];
         }
     }
     for (a, b) in border {
@@ -453,6 +470,7 @@ pub(crate) fn drop_unused_vertices(part: &mut Part) {
         .collect();
     let mut new_index = vec![0; part.vertices.len()];
     let mut kept = Vec::new();
+    let mut weights = std::mem::take(&mut part.weights);
     for (old, &position) in part.vertices.iter().enumerate() {
         if used.contains(&old) {
             new_index[old] = kept.len();
@@ -460,6 +478,9 @@ pub(crate) fn drop_unused_vertices(part: &mut Part) {
         }
     }
     part.vertices = kept;
+    let mut old = 0..;
+    weights.retain(|_| old.next().is_some_and(|v| used.contains(&v)));
+    part.weights = weights;
     for v in part.faces.iter_mut().flat_map(|f| &mut f.vertices) {
         *v = new_index[*v];
     }

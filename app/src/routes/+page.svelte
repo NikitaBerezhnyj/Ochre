@@ -49,7 +49,7 @@
   const clip = $derived(current.clips.find((c) => c.name === clipName) ?? current.clips[0]);
   const bone = $derived(current.bones.find((b) => b.name === boneName));
   const rotation = $derived<Vector>((bone && posed.pose[bone.name]?.rotation) || [0, 0, 0]);
-  const attached = $derived(current.parts.filter((p) => p.bone === bone?.name).map((p) => p.name));
+  const attached = $derived(current.parts.filter((p) => (p.bends.length ? p.bends.includes(bone?.name ?? "") : p.bone === bone?.name)).map((p) => p.name));
   const height = $derived.by(() => {
     let top = 0;
     for (const p of current.parts) for (let i = 1; i < p.positions.length; i += 3) top = Math.max(top, p.positions[i]);

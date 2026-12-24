@@ -82,6 +82,9 @@ func check(scene: Node, expected: Dictionary, exact: bool) -> void:
 	if expected.has("shading"):
 		check_shading(meshes, expected.shading)
 
+	if expected.has("bent"):
+		check_bent(meshes, skeleton, player, expected.bent)
+
 	# What follows needs the bones and clips to be there.
 	if failed:
 		return
@@ -133,27 +136,59 @@ func vector(v: Array) -> Vector3:
 	return Vector3(v[0], v[1], v[2])
 
 
+# Every vertex, found by where it rests, must be skinned to where it was exported to go.
+func check_bent(meshes: Array, skeleton: Skeleton3D, player: AnimationPlayer, bent: Dictionary) -> void:
+	player.play(bent.clip)
+	player.seek(bent.time, true)
+	var wrong := 0
+	var count := 0
+	for instance: MeshInstance3D in meshes:
+		for s in instance.mesh.get_surface_count():
+			var points: PackedVector3Array = instance.mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX]
+			var posed := posed_points(instance, s, skeleton)
+			for v in points.size():
+				count += 1
+				var found: bool = bent.points.any(func(pair: Array) -> bool:
+					return points[v].distance_to(vector(pair[0])) < 0.002 and posed[v].distance_to(vector(pair[1])) < 0.002)
+				if not found:
+					wrong += 1
+	expect(count > 0 and wrong == 0, "%d of %d bent vertices are elsewhere" % [wrong, count])
+
+
 # The box around every vertex, skinned here as the graphics card would do it.
 func posed_box(meshes: Array, skeleton: Skeleton3D) -> AABB:
 	var box := AABB()
 	var first := true
 	for instance: MeshInstance3D in meshes:
 		for s in instance.mesh.get_surface_count():
-			var arrays := instance.mesh.surface_get_arrays(s)
-			var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-			var joints = arrays[Mesh.ARRAY_BONES]
-			for v in points.size():
-				var point := instance.global_transform * points[v]
-				if instance.skin != null:
-					# Weights are all on the first of the four joints.
-					var bind: int = joints[v * (joints.size() / points.size())]
-					var bone := instance.skin.get_bind_bone(bind)
-					if bone < 0:
-						bone = skeleton.find_bone(instance.skin.get_bind_name(bind))
-					point = skeleton.global_transform * skeleton.get_bone_global_pose(bone) * instance.skin.get_bind_pose(bind) * points[v]
+			for point: Vector3 in posed_points(instance, s, skeleton):
 				if first:
 					box = AABB(point, Vector3.ZERO)
 					first = false
 				else:
 					box = box.expand(point)
 	return box
+
+
+# The vertices of a surface, skinned here as the graphics card would do it.
+func posed_points(instance: MeshInstance3D, surface: int, skeleton: Skeleton3D) -> PackedVector3Array:
+	var arrays := instance.mesh.surface_get_arrays(surface)
+	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var result := PackedVector3Array()
+	for v in points.size():
+		if instance.skin == null:
+			result.append(instance.global_transform * points[v])
+			continue
+		var joints: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
+		var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+		var influences := joints.size() / points.size()
+		var point := Vector3.ZERO
+		for i in influences:
+			var bind := joints[v * influences + i]
+			var bone := instance.skin.get_bind_bone(bind)
+			if bone < 0:
+				bone = skeleton.find_bone(instance.skin.get_bind_name(bind))
+			var moved := skeleton.global_transform * skeleton.get_bone_global_pose(bone) * instance.skin.get_bind_pose(bind) * points[v]
+			point += moved * weights[v * influences + i]
+		result.append(point)
+	return result
