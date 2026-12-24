@@ -468,7 +468,7 @@ impl Scene {
                 .collect();
             // FBX turns about X, then Y, then Z unless told otherwise, as Ochre does.
             let rotations: Vec<[f32; 3]> = poses.map(|pose| pose.rotation).collect();
-            for (property, short, values) in [
+            for (channel, short, values) in [
                 ("Lcl Translation", "T", translations),
                 ("Lcl Rotation", "R", rotations),
             ] {
@@ -484,7 +484,7 @@ impl Scene {
                     [properties(defaults)],
                 );
                 self.connect(curves, layer);
-                self.connect_to(curves, this.model, property);
+                self.connect_to(curves, this.model, channel);
                 for (a, axis) in axes.into_iter().enumerate() {
                     let line: Vec<f32> = values.iter().map(|v| v[a]).collect();
                     let curve = self.curve(&keys, line);
