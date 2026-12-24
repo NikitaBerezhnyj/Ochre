@@ -1,6 +1,6 @@
 //! Binary glTF 2.0, whose axes and units are the model's own.
 
-use ochre_core::{Clip, Error, Project, Surface};
+use ochre_core::{Clip, Error, Part, Project, Surface};
 use serde_json::{Map, Value, json};
 
 /// Keyframe samples per second.
@@ -68,18 +68,16 @@ pub fn glb(project: &Project) -> Result<Vec<u8>, Error> {
             .iter()
             .position(|m| m.name == part.material);
         let material = material.expect("a valid project has every material it names");
+        let faces = faces.into_iter().map(|s| (material, part, s));
         match &part.bone {
-            Some(bone) => {
-                let joint = joint(project, bone) as u16;
-                skinned.extend(faces.into_iter().map(|s| (material, Some(joint), s)));
-            }
+            Some(_) => skinned.extend(faces),
             None => {
-                let faces: Vec<_> = faces.into_iter().map(|s| (material, None, s)).collect();
+                let faces: Vec<_> = faces.collect();
                 scene.push(nodes.len());
                 nodes.push(json!({"name": free(project, &part.name), "mesh": meshes.len()}));
                 meshes.push(json!({
                     "name": part.name,
-                    "primitives": [buffer.primitive(material, &faces)],
+                    "primitives": [buffer.primitive(project, material, &faces)],
                 }));
             }
         }
@@ -92,7 +90,7 @@ pub fn glb(project: &Project) -> Result<Vec<u8>, Error> {
                     .filter(|f| f.0 == material)
                     .copied()
                     .collect();
-                (!faces.is_empty()).then(|| buffer.primitive(material, &faces))
+                (!faces.is_empty()).then(|| buffer.primitive(project, material, &faces))
             })
             .collect();
         scene.push(nodes.len());
@@ -283,19 +281,39 @@ impl Buffer {
 
     /// Faces of one material. Corners are not shared between faces, so that each has the
     /// normal of its own face where an edge is sharp.
-    fn primitive(&mut self, material: usize, faces: &[(usize, Option<u16>, &Surface)]) -> Value {
+    fn primitive(
+        &mut self,
+        project: &Project,
+        material: usize,
+        faces: &[(usize, &Part, &Surface)],
+    ) -> Value {
         let mut positions = Vec::new();
         let mut normals = Vec::new();
         let mut tangents = Vec::new();
         let mut joints = Vec::new();
+        let mut weights = Vec::new();
         let mut indices = Vec::new();
-        for &(_, joint, surface) in faces {
+        for &(_, part, surface) in faces {
             let first = (positions.len() / 3) as u32;
             for (point, normal) in surface.points.iter().zip(&surface.normals) {
                 positions.extend(point);
                 normals.extend(normal);
                 tangents.extend(tangent(*normal));
-                joints.extend(joint.map(|j| [j, 0, 0, 0]));
+            }
+            for &vertex in &surface.vertices {
+                if let Some(bone) = &part.bone {
+                    let (mut four, mut share) = ([0u16; 4], [0.0f32; 4]);
+                    match part.weights.get(vertex) {
+                        None => (four[0], share[0]) = (joint(project, bone) as u16, 1.0),
+                        Some(of_vertex) => {
+                            for (slot, (bone, &weight)) in of_vertex.iter().enumerate() {
+                                (four[slot], share[slot]) = (joint(project, bone) as u16, weight);
+                            }
+                        }
+                    }
+                    joints.push(four);
+                    weights.extend(share);
+                }
             }
             let corners = surface.triangles.iter().flatten();
             indices.extend(corners.map(|&c| first + c as u32));
@@ -311,7 +329,6 @@ impl Buffer {
             attributes["JOINTS_0"] = self
                 .accessor("VEC4", UNSIGNED_SHORT, count, None, data)
                 .into();
-            let weights: Vec<f32> = [1.0, 0.0, 0.0, 0.0].repeat(count);
             attributes["WEIGHTS_0"] = self.floats("VEC4", 4, &weights, false).into();
         }
         for accessor in attributes.as_object().expect("an object").values() {
