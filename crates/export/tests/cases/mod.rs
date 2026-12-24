@@ -177,6 +177,28 @@ fn the_example_character_arrives_walking() {
     for name in ["idle", "walk"] {
         assert!(model.clip(name).unwrap().looping, "{name} does not loop");
     }
+    for part in ["Arm_L", "Arm_R", "Leg_L", "Leg_R"] {
+        let part = model.parts.iter().find(|p| p.name == part).unwrap();
+        assert!(part.smooth.is_some(), "{} is not smooth", part.name);
+        assert!(
+            model.bending_bones(part).len() > 1,
+            "{} does not bend",
+            part.name
+        );
+    }
+    // A painted part arrives with a textured material of its own.
+    let materials: std::collections::BTreeMap<_, _> = model
+        .parts
+        .iter()
+        .map(|part| {
+            if part.paint.is_empty() {
+                let material = model.materials.iter().find(|m| m.name == part.material);
+                (part.material.clone(), material.unwrap().color)
+            } else {
+                (format!("{} ({})", part.material, part.name), [1.0; 3])
+            }
+        })
+        .collect();
     // The first two must differ, which the script checks.
     let times = [
         ("walk", 0.0),
@@ -185,6 +207,8 @@ fn the_example_character_arrives_walking() {
         ("idle", 0.0),
         ("idle", 1.2),
     ];
+    let (leather, cream) = ([0.46, 0.27, 0.15], [0.93, 0.83, 0.62]);
+    let (skin, gold) = ([0.93, 0.70, 0.54], [0.96, 0.77, 0.26]);
     check(
         "example",
         &model,
@@ -192,10 +216,21 @@ fn the_example_character_arrives_walking() {
             "bones": bones,
             "clips": {"idle": 2.4, "walk": 0.8},
             "triangles": triangles(&model),
-            "surfaces": model.materials.len(),
-            "materials": model.materials.iter().map(|m| (&m.name, m.color))
-                .collect::<std::collections::BTreeMap<_, _>>(),
+            "surfaces": materials.len(),
+            "materials": materials,
             "poses": poses(&model, &times),
+            "paint": spots(&[
+                // The sticker on the chest, the belt and its buckle, the collar.
+                ([0.0, 1.27, 0.1296], gold),
+                ([0.1068, 1.0075, 0.0769], leather),
+                ([0.0, 1.0075, 0.1087], gold),
+                ([0.0, 1.4525, 0.1033], cream),
+                // A cuff, a wrist band on each arm and bare skin between them.
+                ([0.232, 1.205, 0.053], cream),
+                ([0.232, 0.884, 0.0345], leather),
+                ([-0.232, 0.884, 0.0345], leather),
+                ([0.232, 1.01, 0.046], skin),
+            ]),
         }),
     );
 }

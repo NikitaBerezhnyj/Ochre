@@ -123,6 +123,8 @@ pub enum Command {
     },
     /// A line of `[radius, y]` points turned around the Y axis through `position`.
     /// Only the first and last radius may be 0; an end off the axis gets a flat cap.
+    /// Face ids go band by band from the lower end of the profile, `segments` to a band:
+    /// the first of each starts at +Z and the rest follow toward +X. Caps come last.
     AddRevolved {
         name: String,
         material: String,

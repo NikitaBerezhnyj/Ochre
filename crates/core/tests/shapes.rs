@@ -241,3 +241,19 @@ fn impossible_shapes_are_refused_and_say_why() {
     }
     assert_eq!(editor.project(), &before);
 }
+
+#[test]
+fn revolved_face_ids_go_band_by_band_from_the_bottom_starting_at_the_front() {
+    let fields = json!({"profile": [[1, 2], [2, 1], [1, 0]], "segments": 4});
+    let part = add("add_revolved", fields);
+    for (id, face) in part.faces.iter().take(8).enumerate() {
+        let (_, [x, y, z]) = part.face_geometry(face);
+        assert_eq!(face.id, id as u32);
+        assert_eq!(y > 1.0, id >= 4, "face {id} is at height {y}");
+        assert_eq!(
+            (x > 0.0, z > 0.0),
+            [(true, true), (true, false), (false, false), (false, true)][id % 4]
+        );
+    }
+    assert_eq!(part.faces.len(), 10);
+}
