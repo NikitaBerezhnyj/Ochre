@@ -6,6 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::clips;
+use crate::insert;
 use crate::loop_cut;
 use crate::mesh_ops;
 use crate::model::unknown;
@@ -160,6 +161,30 @@ pub enum Command {
     /// Binds a part rigidly to a bone so that it moves with it; leave out `bone` to
     /// unbind. The part stays where it is, and no longer bends.
     SetPartBone { name: String, bone: Option<String> },
+    /// Puts a part into a group, a label that parts share so that they are selected and
+    /// moved together; leave out `group` to take it out. Groups do not nest, and a group
+    /// lasts as long as a part names it.
+    SetPartGroup { name: String, group: Option<String> },
+    /// Copies every part of another project file into this one as the group `name`, with
+    /// the materials, pictures and paint they use. Each part is called `name`, a space and
+    /// its own name, such as "crab body". The skeleton and clips stay behind: the parts
+    /// arrive as they stand at rest, attached to no bone.
+    InsertProject {
+        name: String,
+        /// Path of the `.ochre` file, preferably absolute.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<PathBuf>,
+        /// The content of the file, which `read_file` fills in.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(skip)]
+        data: Option<String>,
+        /// Where the other model's origin goes.
+        #[serde(default)]
+        position: [f32; 3],
+        /// Degrees about X, then Y, then Z, about that origin.
+        #[serde(default)]
+        rotation: [f32; 3],
+    },
     /// Makes one continuous part, such as an arm or a leg, bend smoothly at joints:
     /// `bones` is a chain from the top down, such as ["UpperArm_L", "LowerArm_L"], and
     /// each vertex gets skin weights from where it is at rest. `blend` is how many metres
@@ -410,19 +435,27 @@ fn default_roughness() -> f32 {
 }
 
 impl Command {
-    /// Reads the file an `add_picture` command names into the command, so that it can
+    /// Reads the file a command names into the command, so that it can
     /// be applied anywhere, also by an app that runs elsewhere. Core itself reads no files.
     pub fn read_file(
         &mut self,
         read: impl FnOnce(&Path) -> std::io::Result<Vec<u8>>,
     ) -> Result<(), Error> {
-        if let Self::AddPicture { file, data, .. } = self
-            && let Some(path) = file.take()
-        {
-            let bytes = read(&path)
-                .map_err(|e| Error::new(format!("cannot read {}: {e}", path.display())))?;
-            *data = Some(STANDARD.encode(bytes));
-        }
+        let (file, data, text) = match self {
+            Self::AddPicture { file, data, .. } => (file, data, false),
+            Self::InsertProject { file, data, .. } => (file, data, true),
+            _ => return Ok(()),
+        };
+        let Some(path) = file.take() else {
+            return Ok(());
+        };
+        let failed = |e: String| Error::new(format!("cannot read {}: {e}", path.display()));
+        let bytes = read(&path).map_err(|e| failed(e.to_string()))?;
+        *data = Some(if text {
+            String::from_utf8(bytes).map_err(|_| failed("it is not an Ochre project".to_owned()))?
+        } else {
+            STANDARD.encode(bytes)
+        });
         Ok(())
     }
 
@@ -572,6 +605,25 @@ impl Command {
                 transform.position = position.unwrap_or(transform.position);
                 transform.rotation = rotation.unwrap_or(transform.rotation);
                 transform.scale = scale.unwrap_or(transform.scale);
+            }
+            Self::SetPartGroup { name, group } => part(project, &name)?.group = group,
+            Self::InsertProject {
+                name,
+                data,
+                position,
+                rotation,
+                ..
+            } => {
+                let data = data.ok_or_else(|| {
+                    Error::new("insert_project needs the project to copy, as its `file`")
+                })?;
+                insert::insert(
+                    project,
+                    &name,
+                    &Project::from_json(&data)?,
+                    position,
+                    rotation,
+                )?;
             }
             Self::SetPartMaterial { name, material } => part(project, &name)?.material = material,
             Self::SetPartSmooth {
@@ -919,6 +971,7 @@ fn push_part(
         name,
         material,
         bone: None,
+        group: None,
         weights: Vec::new(),
         smooth: None,
         transform,

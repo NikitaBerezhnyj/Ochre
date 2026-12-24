@@ -9,6 +9,8 @@ export type Part = {
   rotation: Vector;
   scale: Vector;
   bone: string | null;
+  /** The parts that name the same group are selected together. */
+  group: string | null;
   /** The chain a smoothly bending part follows, from the top down; empty otherwise. */
   bends: string[];
   /** For a bending part, four bone indices and their shares for each corner. */

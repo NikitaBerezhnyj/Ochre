@@ -2,6 +2,7 @@ mod clips;
 mod command;
 mod editor;
 mod eval;
+mod insert;
 mod loop_cut;
 mod mesh_ops;
 mod model;

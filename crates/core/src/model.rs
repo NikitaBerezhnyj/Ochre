@@ -37,6 +37,9 @@ pub struct Part {
     pub name: String,
     pub material: String,
     pub bone: Option<String>,
+    /// The parts that name the same group are selected and moved together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
     /// For a part that bends, the bones each vertex follows, in the order of `vertices`;
     /// `bone` is then where the bending starts. Empty for a part bound rigidly.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -211,6 +214,9 @@ impl Project {
                 && !bones.contains(bone.as_str())
             {
                 return Err(missing(&what, "bone", bone));
+            }
+            if part.group.as_deref().is_some_and(|g| g.trim().is_empty()) {
+                return Err(Error::new(format!("{what}: a group name cannot be empty")));
             }
             if part.smooth.is_some_and(|a| !(0.0..=180.0).contains(&a)) {
                 return Err(Error::new(format!(
