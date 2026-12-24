@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use ochre_core::{Clip, Command, Editor, Error, Faces, Pose, Project};
+use ochre_core::{Clip, Command, CutEdge, Editor, Error, Faces, Pose, Project, Surface};
 use serde::Serialize;
 
 #[derive(Default)]
@@ -38,6 +38,15 @@ struct BoneView {
 pub struct Posed {
     pose: Pose,
     matrices: Vec<[f32; 16]>,
+}
+
+/// A loop cut that could be made, and the line it would draw.
+#[derive(Serialize)]
+pub struct Loop {
+    /// The ends of the edge it starts from.
+    edge: [usize; 2],
+    /// Two ends of three numbers per segment, in model space.
+    lines: Vec<f32>,
 }
 
 #[derive(Serialize)]
@@ -155,6 +164,46 @@ impl Document {
         Ok(std::array::from_fn(|a| to[a] - from[a]))
     }
 
+    /// The loop cut across the edge of `face` nearest to `point`, given in model space.
+    pub fn loop_at(&self, name: &str, face: u32, point: [f32; 3]) -> Result<Loop, Error> {
+        let project = self.editor.project();
+        let old = project.part(name)?.vertices.len();
+        let surfaces = project.surfaces();
+        let surface = surfaces
+            .iter()
+            .find(|s| s.part == name && s.face == face)
+            .ok_or_else(|| Error::new("that face is gone"))?;
+        let edge = sides(surface)
+            .min_by(|&(a, b), &(c, d)| {
+                let away =
+                    |i: usize, j: usize| distance(point, surface.points[i], surface.points[j]);
+                away(a, b).total_cmp(&away(c, d))
+            })
+            .map(|(a, b)| [surface.vertices[a], surface.vertices[b]])
+            .expect("a face has sides");
+
+        let mut editor = Editor::new(project.clone())?;
+        editor.apply(&Command::LoopCut {
+            name: name.to_owned(),
+            edge: CutEdge::Vertices(edge),
+            cuts: 1,
+        })?;
+        let mut lines = Vec::new();
+        for surface in editor.project().surfaces() {
+            if surface.part != name {
+                continue;
+            }
+            // With one cut, only the new line joins two new vertices.
+            for (a, b) in sides(&surface) {
+                if surface.vertices[a] >= old && surface.vertices[b] >= old {
+                    lines.extend(surface.points[a]);
+                    lines.extend(surface.points[b]);
+                }
+            }
+        }
+        Ok(Loop { edge, lines })
+    }
+
     pub fn undo(&mut self) {
         self.editor.undo();
     }
@@ -199,6 +248,22 @@ fn run(editor: &mut Editor, commands: &[Command]) -> Result<(), Error> {
         [command] => editor.apply(command),
         _ => editor.apply_batch(commands),
     }
+}
+
+/// The corners at the two ends of each side of a face.
+fn sides(surface: &Surface) -> impl Iterator<Item = (usize, usize)> {
+    let count = surface.points.len();
+    (0..count).map(move |i| (i, (i + 1) % count))
+}
+
+/// From a point to the nearest point of a segment.
+fn distance(point: [f32; 3], from: [f32; 3], to: [f32; 3]) -> f32 {
+    let along: [f32; 3] = std::array::from_fn(|a| to[a] - from[a]);
+    let off: [f32; 3] = std::array::from_fn(|a| point[a] - from[a]);
+    let dot = |u: [f32; 3], v: [f32; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    let t = (dot(off, along) / dot(along, along).max(f32::MIN_POSITIVE)).clamp(0.0, 1.0);
+    let gap: [f32; 3] = std::array::from_fn(|a| off[a] - along[a] * t);
+    dot(gap, gap).sqrt()
 }
 
 fn posed(project: &Project, clip: Option<&str>, time: f32) -> Result<Posed, Error> {
@@ -307,6 +372,21 @@ mod tests {
         for (got, expected) in axis.into_iter().zip([-3.0, 0.0, 0.0]) {
             assert!((got - expected).abs() < 1e-4, "{axis:?}");
         }
+    }
+
+    #[test]
+    fn a_loop_is_found_from_a_point_on_a_placed_part() {
+        let mut document = boxed();
+        document
+            .apply(&commands(
+                r#"[{"type":"set_part_transform","name":"Body","position":[5,0,0],"scale":[-2,1,1]}]"#,
+            ))
+            .unwrap();
+        // Face 4 is the +z side; the point is by its right edge, which is upright.
+        let found = document.loop_at("Body", 4, [5.9, 0.1, 0.5]).unwrap();
+        assert_eq!(found.lines.len(), 4 * 2 * 2 * 3);
+        assert!(found.lines.chunks(3).all(|p| p[1] == 0.0));
+        assert_eq!(document.view().parts[0].faces.len(), 6 * 2);
     }
 
     #[test]

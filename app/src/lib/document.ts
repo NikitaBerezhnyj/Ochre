@@ -44,5 +44,8 @@ export type Document = {
   clips: Clip[];
 };
 
+/** A loop cut that could be made: the edge it starts from and the line it would draw. */
+export type Loop = { edge: [number, number]; lines: number[] };
+
 /** A `Command` of ochre-core. */
 export type Command = { type: string; [field: string]: unknown };
