@@ -9,7 +9,8 @@
     "build": "vite build",
     "prepare": "svelte-kit sync || echo ''",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "bundle": "tauri build --config src-tauri/tauri.release.conf.json"
   },
   "devDependencies": {
     "@sveltejs/adapter-static": "^4.0.2",
