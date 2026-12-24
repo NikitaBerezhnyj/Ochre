@@ -1,5 +1,9 @@
 # Ochre
 
+<p align="center">
+    <img src="assets/icon/icon.png" alt="Ochre icon" width="128">
+</p>
+
 A very simple 3D editor for low-poly game models and their animations, meant for people who know nothing about 3D and for AI clients working through MCP and a CLI.
 
 ## Overview
