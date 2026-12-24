@@ -6,6 +6,7 @@ mod mesh_ops;
 mod model;
 mod shapes;
 mod skeleton;
+mod subdivide;
 
 pub use command::Command;
 pub use editor::Editor;

@@ -6,6 +6,7 @@ use crate::mesh_ops;
 use crate::model::unknown;
 use crate::shapes::{self, Mesh};
 use crate::skeleton;
+use crate::subdivide;
 use crate::{
     Bone, Clip, Easing, Error, Face, Faces, Keyframe, Material, Part, Pose, Preset, Project,
     Transform,
@@ -197,6 +198,15 @@ pub enum Command {
     /// Cuts every edge of a closed convex part with one flat strip, `amount` from the
     /// edge on both sides. The original faces shrink and keep their ids.
     BevelPart { name: String, amount: f32 },
+    /// Splits every face of a part into one quad per corner. By default the part is also
+    /// rounded off (Catmull-Clark): a box turns into a ball-like shape, open borders stay
+    /// curves and lone corners stay put. With `flat` the shape stays exactly as it is.
+    /// The first new face of each old one keeps its id, the others get new ids.
+    SubdividePart {
+        name: String,
+        #[serde(default)]
+        flat: bool,
+    },
     /// A joint that turns the parts bound to it and the bones below it. `head` is where
     /// the joint is in model space; leave out `parent` for a root bone.
     AddBone {
@@ -484,6 +494,9 @@ impl Command {
                 project.parts.push(copy);
             }
             Self::BevelPart { name, amount } => mesh_ops::bevel(part(project, &name)?, amount)?,
+            Self::SubdividePart { name, flat } => {
+                subdivide::subdivide(part(project, &name)?, flat)?;
+            }
             Self::AddBone { name, parent, head } => {
                 if let Some(parent) = &parent {
                     bone(project, parent)?;
