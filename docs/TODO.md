@@ -75,7 +75,7 @@
   - Do: add shapes, delete and duplicate, Move / Turn / Size gizmos, select faces and pull them out by dragging, colour picker for materials, rename, attach to bone. Every change goes through a `Command`; one drag is one undo step.
   - Done when: a simple figure can be built with the mouse alone; verified in the running app.
 
-- [ ] feat: pose and animate in the window
+- [x] feat: pose and animate in the window
   - Do: the Animate view: bone list, rotate gizmo on bones, clip picker, timeline with adding, moving and deleting keyframes, play, loop, mirror pose.
   - Done when: a wave clip can be made with the mouse alone; verified in the running app.
 

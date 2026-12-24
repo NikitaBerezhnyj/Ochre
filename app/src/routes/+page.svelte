@@ -630,10 +630,6 @@
     gap: 4px;
   }
 
-  aside p {
-    margin-bottom: 10px;
-  }
-
   .turns {
     display: grid;
   }
@@ -733,6 +729,10 @@
     margin: 0 8px;
     color: var(--muted);
     line-height: 1.5;
+  }
+
+  aside p {
+    margin-bottom: 10px;
   }
 
   .shapes {
