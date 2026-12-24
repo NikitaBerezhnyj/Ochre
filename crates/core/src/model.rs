@@ -34,6 +34,10 @@ pub struct Part {
     pub name: String,
     pub material: String,
     pub bone: Option<String>,
+    /// Shaded as a rounded surface, except across edges where faces meet at more than
+    /// this many degrees; absent for flat faces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub smooth: Option<f32>,
     pub transform: Transform,
     pub vertices: Vec<[f32; 3]>,
     pub faces: Vec<Face>,
@@ -196,6 +200,11 @@ impl Project {
                 && !bones.contains(bone.as_str())
             {
                 return Err(missing(&what, "bone", bone));
+            }
+            if part.smooth.is_some_and(|a| !(0.0..=180.0).contains(&a)) {
+                return Err(Error::new(format!(
+                    "{what}: the sharp angle must be from 0 to 180 degrees"
+                )));
             }
             let t = &part.transform;
             finite(&what, [t.position, t.rotation, t.scale].iter().flatten())?;

@@ -139,6 +139,14 @@ pub enum Command {
     },
     /// Paints a part with another material.
     SetPartMaterial { name: String, material: String },
+    /// Shades a part as a rounded surface or as flat faces; its shape does not change.
+    /// Edges where two faces meet at more than `sharp_angle` degrees stay sharp; left
+    /// out, the angle stays as it was, or is 60.
+    SetPartSmooth {
+        name: String,
+        smooth: bool,
+        sharp_angle: Option<f32>,
+    },
     /// Binds a part rigidly to a bone so that it moves with it; leave out `bone` to
     /// unbind. The part stays where it is.
     SetPartBone { name: String, bone: Option<String> },
@@ -255,6 +263,9 @@ pub enum Command {
         new_time: Option<f32>,
     },
 }
+
+/// Softens a once subdivided box and keeps the rim of a cylinder.
+const SHARP_ANGLE: f32 = 60.0;
 
 fn default_scale() -> [f32; 3] {
     [1.0; 3]
@@ -413,6 +424,15 @@ impl Command {
                 transform.scale = scale.unwrap_or(transform.scale);
             }
             Self::SetPartMaterial { name, material } => part(project, &name)?.material = material,
+            Self::SetPartSmooth {
+                name,
+                smooth,
+                sharp_angle,
+            } => {
+                let part = part(project, &name)?;
+                let angle = sharp_angle.or(part.smooth).unwrap_or(SHARP_ANGLE);
+                part.smooth = smooth.then_some(angle);
+            }
             Self::SetPartBone { name, bone: target } => {
                 if let Some(target) = &target {
                     bone(project, target)?;
@@ -573,6 +593,7 @@ fn push_part(
         name,
         material,
         bone: None,
+        smooth: None,
         transform,
         vertices,
         next_face_id: faces.len() as u32,

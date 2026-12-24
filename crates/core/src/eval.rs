@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::mesh_ops::{normal, rotate, unit};
+use crate::mesh_ops::{add, dot, normal, rotate, sub, unit};
 use crate::{Bone, BonePose, Face, Part, Project, Transform};
 
 /// How bones are turned and moved away from rest, by name. Bones left out are at rest.
@@ -17,6 +17,8 @@ pub struct Surface<'a> {
     pub color: [f32; 3],
     /// Unit length, out of the front side.
     pub normal: [f32; 3],
+    /// The unit normal to shade each corner with, in the order of `points`.
+    pub normals: Vec<[f32; 3]>,
     /// Corners, counter-clockwise seen from the front.
     pub points: Vec<[f32; 3]>,
     /// Indices into `points`, covering the face.
@@ -78,20 +80,33 @@ impl Project {
                 .map(|&v| frame.carry(place(&part.transform, v)))
                 .collect();
             let mirrored = part.transform.scale.iter().product::<f32>() < 0.0;
-            for face in &part.faces {
-                let mut points: Vec<_> = face.vertices.iter().map(|&v| vertices[v]).collect();
-                if mirrored {
-                    points.reverse();
-                }
+            let faces: Vec<Vec<usize>> = part
+                .faces
+                .iter()
+                .map(|face| {
+                    let mut corners = face.vertices.clone();
+                    if mirrored {
+                        corners.reverse();
+                    }
+                    corners
+                })
+                .collect();
+            let first = surfaces.len();
+            for (face, corners) in part.faces.iter().zip(&faces) {
+                let points: Vec<_> = corners.iter().map(|&v| vertices[v]).collect();
                 let normal = unit(normal(&points));
                 surfaces.push(Surface {
                     part: &part.name,
                     face: face.id,
                     color,
                     normal,
+                    normals: vec![normal; points.len()],
                     triangles: triangulate(&points, normal),
                     points,
                 });
+            }
+            if let Some(sharp) = part.smooth {
+                smooth(&mut surfaces[first..], &faces, sharp);
             }
         }
         surfaces
@@ -156,6 +171,61 @@ impl Frame {
 fn place(t: &Transform, v: [f32; 3]) -> [f32; 3] {
     let turned = rotate(std::array::from_fn(|a| v[a] * t.scale[a]), t.rotation);
     std::array::from_fn(|a| turned[a] + t.position[a])
+}
+
+/// Gives each corner the mean normal of the faces that share its vertex and are reached
+/// from its face across edges no sharper than `sharp` degrees, each weighed by its angle
+/// there, so that how a surface is cut into faces does not tilt it.
+fn smooth(surfaces: &mut [Surface], faces: &[Vec<usize>], sharp: f32) {
+    // Some slack, so that faces meeting at exactly the angle all count as soft.
+    let least = sharp.to_radians().cos() - 1e-4;
+    let mut at: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+    for (face, corners) in faces.iter().enumerate() {
+        for (corner, &vertex) in corners.iter().enumerate() {
+            at.entry(vertex).or_default().push((face, corner));
+        }
+    }
+    let neighbours = |(face, corner): (usize, usize)| {
+        let v = &faces[face];
+        [
+            v[(corner + v.len() - 1) % v.len()],
+            v[(corner + 1) % v.len()],
+        ]
+    };
+    for around in at.values() {
+        for &start in around {
+            let mut group = vec![start];
+            let mut checked = 0;
+            while checked < group.len() {
+                let here = group[checked];
+                for side in neighbours(here) {
+                    let across: Vec<_> = around
+                        .iter()
+                        .filter(|&&other| other != here && neighbours(other).contains(&side))
+                        .collect();
+                    // An edge of three faces or more is not part of one surface.
+                    if let [&other] = across[..]
+                        && !group.contains(&other)
+                        && dot(surfaces[here.0].normal, surfaces[other.0].normal) >= least
+                    {
+                        group.push(other);
+                    }
+                }
+                checked += 1;
+            }
+            let sum = group.iter().fold([0.0; 3], |sum, &(face, corner)| {
+                let points = &surfaces[face].points;
+                let n = points.len();
+                let [a, b] = [(corner + n - 1) % n, (corner + 1) % n]
+                    .map(|i| unit(sub(points[i], points[corner])));
+                let weight = dot(a, b).clamp(-1.0, 1.0).acos();
+                add(sum, surfaces[face].normal.map(|c| c * weight))
+            });
+            if dot(sum, sum) > 0.0 {
+                surfaces[start.0].normals[start.1] = unit(sum);
+            }
+        }
+    }
 }
 
 /// Ear clipping, so that concave faces are covered correctly.

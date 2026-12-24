@@ -199,12 +199,12 @@ fn inset_polygon(points: &[Vector], amount: f32) -> Result<Vec<Vector>, Error> {
     let n = points.len();
     let up = unit(normal(points));
     let side = |i: usize| unit(sub(points[(i + 1) % n], points[i]));
+    if !is_convex(points) {
+        return Err(Error::new("only convex faces can be inset"));
+    }
     let mut inner = Vec::with_capacity(n);
     for (i, &corner) in points.iter().enumerate() {
         let (before, after) = (side((i + n - 1) % n), side(i));
-        if dot(cross(before, after), up) < -1e-3 {
-            return Err(Error::new("only convex faces can be inset"));
-        }
         // Both point from a side towards the inside of the face.
         let (a, b) = (cross(up, before), cross(up, after));
         let spread = 1.0 + dot(a, b);
@@ -220,6 +220,13 @@ fn inset_polygon(points: &[Vector], amount: f32) -> Result<Vec<Vector>, Error> {
         )));
     }
     Ok(inner)
+}
+
+pub(crate) fn is_convex(points: &[Vector]) -> bool {
+    let n = points.len();
+    let up = unit(normal(points));
+    let side = |i: usize| unit(sub(points[(i + 1) % n], points[i]));
+    (0..n).all(|i| dot(cross(side((i + n - 1) % n), side(i)), up) >= -1e-3)
 }
 
 /// Reflects a part across the model's X = 0 plane, its place included.
@@ -427,18 +434,18 @@ fn extrude_region(part: &mut Part, region: &[usize], distance: f32) -> Result<()
 }
 
 /// The sides of a face, each walked the way the face goes round.
-fn edges(face: &Face) -> impl Iterator<Item = (usize, usize)> {
+pub(crate) fn edges(face: &Face) -> impl Iterator<Item = (usize, usize)> {
     let v = &face.vertices;
     (0..v.len()).map(|i| (v[i], v[(i + 1) % v.len()]))
 }
 
-fn push_face(part: &mut Part, vertices: Vec<usize>) {
+pub(crate) fn push_face(part: &mut Part, vertices: Vec<usize>) {
     let id = part.next_face_id;
     part.faces.push(Face { id, vertices });
     part.next_face_id += 1;
 }
 
-fn drop_unused_vertices(part: &mut Part) {
+pub(crate) fn drop_unused_vertices(part: &mut Part) {
     let used: HashSet<usize> = part
         .faces
         .iter()
@@ -458,7 +465,7 @@ fn drop_unused_vertices(part: &mut Part) {
     }
 }
 
-fn points(part: &Part, vertices: &[usize]) -> Vec<Vector> {
+pub(crate) fn points(part: &Part, vertices: &[usize]) -> Vec<Vector> {
     vertices.iter().map(|&v| part.vertices[v]).collect()
 }
 
@@ -494,20 +501,20 @@ pub(crate) fn normal(points: &[Vector]) -> Vector {
     n
 }
 
-fn mean(points: &[Vector]) -> Vector {
+pub(crate) fn mean(points: &[Vector]) -> Vector {
     let sum = points.iter().fold([0.0; 3], |sum, &p| add(sum, p));
     sum.map(|c| c / points.len() as f32)
 }
 
-fn add(a: Vector, b: Vector) -> Vector {
+pub(crate) fn add(a: Vector, b: Vector) -> Vector {
     std::array::from_fn(|i| a[i] + b[i])
 }
 
-fn sub(a: Vector, b: Vector) -> Vector {
+pub(crate) fn sub(a: Vector, b: Vector) -> Vector {
     std::array::from_fn(|i| a[i] - b[i])
 }
 
-fn dot(a: Vector, b: Vector) -> f32 {
+pub(crate) fn dot(a: Vector, b: Vector) -> f32 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
