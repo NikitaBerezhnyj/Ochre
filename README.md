@@ -2,7 +2,7 @@
 
 A very simple 3D editor for low-poly game models and their animations, meant for people who know nothing about 3D and for AI clients working through MCP and a CLI.
 
-Early development: models can be built, rendered, given keyframed clips, checked as contact sheets and exported to GLB through the command line and MCP, and in the window parts can be edited and bones posed into clips by hand. The plan is in [docs/TODO.md](docs/TODO.md).
+Early development: models can be built, rendered, given keyframed clips, checked as contact sheets and exported to GLB and FBX through the command line and MCP, and in the window parts can be edited and bones posed into clips by hand. The plan is in [docs/TODO.md](docs/TODO.md).
 
 ## Install
 
@@ -28,6 +28,15 @@ Other MCP clients need the same program with the single argument `mcp`, over std
 Then ask for a model and say where to save the `.ochre` file.
 
 While the window has that file open, changes from the AI or the CLI appear there as they happen and can be undone. They reach the file when you save it in the window.
+
+## Into a game engine
+
+Export to a name ending in `.glb` for Godot, or `.fbx` for Unity, which reads it without extra packages. Both hold the meshes, materials, painted textures, skeleton and clips.
+
+In Unity, two things need a click:
+
+- Paint and pictures stay inside the FBX file until you take them out: select the model, open the Materials tab, press Extract Textures and choose a folder named `Textures` beside the model.
+- Clips do not loop by themselves: on the Animation tab, turn on Loop Time for the ones that should.
 
 ## Memory
 
