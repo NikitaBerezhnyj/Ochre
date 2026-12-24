@@ -38,6 +38,8 @@ struct PartSummary<'a> {
     name: &'a str,
     material: &'a str,
     bone: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    group: Option<&'a str>,
     /// The chain a smoothly bending part follows.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     bends: Vec<&'a str>,
@@ -121,6 +123,7 @@ pub fn inspect<'a>(
             name: &part.name,
             material: &part.material,
             bone: part.bone.as_deref(),
+            group: part.group.as_deref(),
             bends: project.bending_bones(part),
             position: part.transform.position,
             rotation: part.transform.rotation,

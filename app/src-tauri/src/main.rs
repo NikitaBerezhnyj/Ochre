@@ -46,9 +46,7 @@ fn apply(document: Open, commands: Vec<Command>) -> Result<View, String> {
 
 #[tauri::command]
 fn preview(document: Open, commands: Vec<Command>) -> Result<Vec<PartView>, String> {
-    lock(&document)
-        .preview(&commands)
-        .map_err(|e| e.to_string())
+    lock(&document).preview(commands).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

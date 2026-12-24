@@ -79,6 +79,7 @@ pub struct PartView {
     rotation: [f32; 3],
     scale: [f32; 3],
     bone: Option<String>,
+    group: Option<String>,
     /// The chain a smoothly bending part follows, from the top down; empty otherwise.
     bends: Vec<String>,
     /// For a bending part, four bone indices and their shares for each corner.
@@ -143,9 +144,7 @@ impl Document {
 
     /// Applies the commands as one undo step, reading the files they name.
     pub fn import(&mut self, mut commands: Vec<Command>) -> Result<(), Error> {
-        for command in &mut commands {
-            command.read_file(|path| std::fs::read(path))?;
-        }
+        read_files(&mut commands)?;
         self.apply(&commands)
     }
 
@@ -155,9 +154,10 @@ impl Document {
     }
 
     /// The parts as they would be after the commands, which are not applied.
-    pub fn preview(&mut self, commands: &[Command]) -> Result<Vec<PartView>, Error> {
+    pub fn preview(&mut self, mut commands: Vec<Command>) -> Result<Vec<PartView>, Error> {
+        read_files(&mut commands)?;
         let mut editor = Editor::new(self.editor.project().clone())?;
-        run(&mut editor, commands)?;
+        run(&mut editor, &commands)?;
         Ok(parts(editor.project(), &mut self.baked))
     }
 
@@ -381,6 +381,7 @@ fn parts(project: &Project, baked: &mut Baked) -> Vec<PartView> {
             rotation: part.transform.rotation,
             scale: part.transform.scale,
             bone: part.bone.clone(),
+            group: part.group.clone(),
             bends: project
                 .bending_bones(part)
                 .into_iter()
@@ -403,6 +404,13 @@ fn parts(project: &Project, baked: &mut Baked) -> Vec<PartView> {
         .retain(|key, _| sent.contains(key) || baked.sent.contains(key));
     baked.sent = sent;
     parts
+}
+
+fn read_files(commands: &mut [Command]) -> Result<(), Error> {
+    for command in commands {
+        command.read_file(|path| std::fs::read(path))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -432,7 +440,7 @@ mod tests {
                 {"type":"set_part_transform","name":"Arm","position":[2,0,0]}]"#,
         );
         assert_eq!(
-            document.preview(&copy).unwrap()[1].position,
+            document.preview(copy.clone()).unwrap()[1].position,
             [2.0, 0.0, 0.0]
         );
         assert_eq!(document.view().parts.len(), 1);
@@ -510,7 +518,7 @@ mod tests {
         let dab = commands(
             r#"[{"type":"paint_brush","name":"Head","color":[0,0,0],"points":[[0,0,0.5]],"radius":0.1}]"#,
         );
-        let previewed = document.preview(&dab).unwrap();
+        let previewed = document.preview(dab.clone()).unwrap();
         assert_eq!(previewed[0].paint.as_ref(), Some(&paint));
         assert!(
             document

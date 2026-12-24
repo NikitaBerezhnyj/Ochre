@@ -13,6 +13,8 @@ Finished for this round: through MCP alone an AI builds a low-poly character wit
 - Shapes: box, plane, cylinder, cone, sphere, capsule, and a profile revolved around the Y axis.
 - Mesh operations: extrude, inset, move/rotate/scale faces or vertices, delete faces, mirror a part across X, bevel. Faces are chosen by id or by direction (`+x`, `-x`, `+y`, `-y`, `+z`, `-z`: faces whose normal is closest to it). Bevel is one-segment chamfer of all edges of a closed convex part; anything else returns a clear error.
 - Materials: name, base colour, roughness, metallic.
+- Groups: parts share a group name and are selected and moved together (docs/adr/0007).
+- Scenes: the parts of another project are copied in as one group, without its skeleton and clips.
 - Undo and redo for every change; a batch of commands is one step and applies entirely or not at all.
 - Skeleton: named bones with a parent and a head position. Presets `humanoid` (Hips, Spine, Chest, Neck, Head, UpperArm, LowerArm, Hand, UpperLeg, LowerLeg, Foot) and `quadruped`, scaled to a given height; left and right bones end in `_L` and `_R`.
 - Clips: name, length in seconds, loop flag, keyframes holding a whole or partial pose, easing (linear, ease in-out, step). Pose mirroring swaps left and right.
@@ -22,7 +24,7 @@ Finished for this round: through MCP alone an AI builds a low-poly character wit
 - Images: front, back, left, right, top and three-quarter views, several in one sheet, optional bone overlay and face ids. A clip renders as a contact sheet of frames from a chosen view. No window is needed.
 - MCP (`ochre mcp`, stdio): few tools — create or open, inspect, apply a command batch, render, render clip, export. Renders return images. Command shapes are described in the tool schema so an AI can work without reading documentation. With the app open on that project, changes appear live and join its undo history; otherwise the file is edited.
 - CLI: `ochre new|inspect|apply|render|sheet|export|mcp`.
-- Window: add shapes, select parts and faces, move/rotate/scale with gizmos, extrude by dragging, colour, undo/redo, pose bones, edit keyframes on a timeline, play clips, open, save, export. Plain words and a tooltip on every control.
+- Window: add shapes, select parts and faces, one by one or with a box, move/rotate/scale with gizmos, extrude by dragging, colour, undo/redo, pose bones, edit keyframes on a timeline, play clips, open, save, export. Plain words and a tooltip on every control.
 - Export: GLB with mesh, materials, skeleton and clips, imported correctly by Godot. FBX with the same content for Unity; if it cannot be made to import correctly, it is left out.
 
 ## Conventions of the model

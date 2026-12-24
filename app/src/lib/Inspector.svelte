@@ -1,4 +1,5 @@
 <script lang="ts">
+  import GroupField from "./GroupField.svelte";
   import Copy from "@lucide/svelte/icons/copy";
   import Trash from "@lucide/svelte/icons/trash";
   import type { Command, Document, Part, Vector } from "./document";
@@ -15,10 +16,11 @@
     preview: (commands: Command[]) => void;
     commit: (commands: Command[] | null) => void;
     renamed: (from: string, to: string) => void;
+    regroup: (group?: string | null) => void;
     duplicate: () => void;
     remove: () => void;
   };
-  let { document, part, shown, dragging = $bindable(), change, preview, commit, renamed, duplicate, remove }: Props =
+  let { document, part, shown, dragging = $bindable(), change, preview, commit, renamed, regroup, duplicate, remove }: Props =
     $props();
 
   type Field = "position" | "rotation" | "scale";
@@ -259,6 +261,7 @@
   {/if}
   <button title="Give this part a colour of its own" onclick={newColour}>New colour</button>
 
+  <GroupField all={document.parts} parts={[part]} {regroup} />
   <label for="part-bone" title="The bone that moves the part">Bone</label>
   <select
     id="part-bone"

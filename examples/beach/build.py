@@ -451,105 +451,15 @@ def build(name):
     return model
 
 
-def placed(command, offset, turn, suffix):
-    """A command of an object, moved into the scene."""
-    command = json.loads(json.dumps(command))
-    for key in ("name", "new_name"):
-        if key in command and command["type"] != "add_material":
-            command[key] += suffix
-    a = math.radians(turn)
-
-    def move(position):
-        x, y, z = position
-        return [round(x * math.cos(a) + z * math.sin(a) + offset[0], 4), round(y + offset[1], 4),
-                round(-x * math.sin(a) + z * math.cos(a) + offset[2], 4)]
-
-    if command["type"].startswith("add_") and command["type"] != "add_material":
-        if command["type"] == "add_part":
-            command["transform"] = at(move(command.get("transform", at([0, 0, 0]))["position"]))
-        else:
-            command["position"] = move(command.get("position", [0, 0, 0]))
-    return command
-
-
-def facing(commands, turn):
-    """Adds the scene's turn to every part, which needs the parts to exist first."""
-    rotations, names = {}, []
-    for c in commands:
-        if c["type"].startswith("add_") and c["type"] != "add_material":
-            names.append(c["name"])
-        elif c["type"] == "mirror_part":
-            names.append(c["new_name"])
-            x, y, z = rotations.get(c["name"], [0, 0, 0])
-            rotations[c["new_name"]] = [x, -y, -z]
-        elif c["type"] == "set_part_transform":
-            rotations[c["name"]] = c["rotation"]
-    return [{"type": "set_part_transform", "name": n, "rotation": turned(rotations.get(n, [0, 0, 0]), turn)}
-            for n in names] if turn else []
-
-
-def turned(rotation, turn):
-    """A part's rotation, about X then Y then Z, followed by a turn about the scene's Y."""
-    x, y, z = map(math.radians, rotation)
-    cx, sx, cy, sy, cz, sz = math.cos(x), math.sin(x), math.cos(y), math.sin(y), math.cos(z), math.sin(z)
-    # The left column and the bottom row of Rz * Ry * Rx, which give the angles back.
-    matrix = [[cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
-              [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
-              [-sy, cy * sx, cy * cx]]
-    c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
-    top, middle, bottom = matrix
-    top, bottom = ([c * a + s * b for a, b in zip(top, bottom)], [c * b - s * a for a, b in zip(top, bottom)])
-    angles = (math.atan2(bottom[1], bottom[2]), math.asin(max(-1.0, min(1.0, -bottom[0]))),
-              math.atan2(middle[0], top[0]))
-    return [round(math.degrees(angle), 3) for angle in angles]
-
-
 def scene():
-    materials, commands = {}, []
-    for index, (name, offset, turn) in enumerate(SCENE):
-        model = build_static(name)
-        materials.update(model.materials)
-        suffix = f"_{index}"
-        moved = [placed(c, offset, turn, suffix) for c in model.commands]
-        # A mirror is taken across the model's middle, so mirrored parts are made as copies.
-        commands += unmirrored(moved, offset, turn) + facing(unmirrored(moved, offset, turn), turn)
-    return list(materials.values()) + commands
-
-
-def build_static(name):
-    model = Model(name)
-    OBJECTS[name](model)
-    return model
-
-
-def unmirrored(commands, offset, turn):
-    """Replaces each mirror by the source's commands, reflected about the object's middle."""
-    a = math.radians(turn)
-
-    def reflect(position):
-        x, y, z = (position[0] - offset[0], position[1] - offset[1], position[2] - offset[2])
-        lx, lz = x * math.cos(a) - z * math.sin(a), x * math.sin(a) + z * math.cos(a)
-        lx = -lx
-        return [round(lx * math.cos(a) + lz * math.sin(a) + offset[0], 4), round(y + offset[1], 4),
-                round(-lx * math.sin(a) + lz * math.cos(a) + offset[2], 4)]
-
-    result = []
-    for command in commands:
-        if command["type"] != "mirror_part":
-            result.append(command)
-            continue
-        for source in [c for c in result if c.get("name") == command["name"]]:
-            copy = json.loads(json.dumps(source))
-            copy["name"] = command["new_name"]
-            if "position" in copy and copy["type"].startswith("add_"):
-                copy["position"] = reflect(copy["position"])
-            if copy["type"] == "set_part_transform":
-                x, y, z = copy["rotation"]
-                copy["rotation"] = [x, -y, -z]
-            if copy["type"] == "paint_brush":
-                copy["points"] = [[-p[0], p[1], p[2]] for p in copy["points"]]
-            result.append(copy)
-    return result
+    """Each object's own file, copied in as a group where the layout puts it."""
+    seen, commands = {}, []
+    for name, offset, turn in SCENE:
+        seen[name] = seen.get(name, 0) + 1
+        group = name if seen[name] == 1 else f"{name} {seen[name]}"
+        commands.append({"type": "insert_project", "name": group, "file": str(HERE / f"{name}.ochre"),
+                         "position": list(offset), "rotation": [0, turn, 0]})
+    return commands
 
 
 def ochre(*args, stdin=None):

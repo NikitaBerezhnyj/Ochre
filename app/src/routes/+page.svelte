@@ -8,6 +8,7 @@
   import Clapperboard from "@lucide/svelte/icons/clapperboard";
   import Download from "@lucide/svelte/icons/download";
   import FilePlus from "@lucide/svelte/icons/file-plus";
+  import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import Move from "@lucide/svelte/icons/move";
   import Paintbrush from "@lucide/svelte/icons/paintbrush";
@@ -20,7 +21,7 @@
   import Shapes from "@lucide/svelte/icons/shapes";
   import Undo2 from "@lucide/svelte/icons/undo-2";
   import AddShapes from "../lib/AddShapes.svelte";
-  import GroupPanel from "../lib/GroupPanel.svelte";
+  import SelectionPanel from "../lib/SelectionPanel.svelte";
   import { clamp, keyAt, keyCommand, latest, newClip, sameTime, snap, STEP, turnCommands } from "../lib/animation";
   import Bones from "../lib/Bones.svelte";
   import type { Brush } from "../lib/brush";
@@ -28,7 +29,7 @@
   import Inspector from "../lib/Inspector.svelte";
   import { loadPaint } from "../lib/paint";
   import PaintPanel from "../lib/PaintPanel.svelte";
-  import { addShape, duplicateParts, freeName, type shapes } from "../lib/parts";
+  import { addShape, duplicateParts, freeName, groupsOf, type shapes } from "../lib/parts";
   import { sizeSticker, type Chosen } from "../lib/sticker";
   import Timeline from "../lib/Timeline.svelte";
   import { createViewport, type Tool } from "../lib/viewport";
@@ -84,7 +85,18 @@
   let viewport = $state.raw<ReturnType<typeof createViewport>>();
 
   const part = $derived(current.parts.find((p) => p.name === selected));
-  const group = $derived(picked.flatMap((name) => current.parts.find((p) => p.name === name) ?? []));
+  const chosenParts = $derived(picked.flatMap((name) => current.parts.find((p) => p.name === name) ?? []));
+  const groups = $derived(groupsOf(current.parts));
+  /** The list: parts on their own, and each group where its first part is. */
+  const rows = $derived(
+    current.parts.flatMap((p): ({ part: Part } | { part: null; group: string; members: Part[] })[] => {
+      if (!p.group) return [{ part: p }];
+      const members = current.parts.filter((m) => m.group === p.group);
+      return members[0] === p ? [{ part: null, group: p.group, members }] : [];
+    }),
+  );
+  /** Groups whose parts the list shows. */
+  let unfolded = $state.raw<string[]>([]);
   const marked = $derived(tool === "paint" && brush.mode === "picture" && !brush.repeat ? chosen : null);
   const stickerPart = $derived(current.parts.find((p) => p.name === marked?.part));
   const sticker = $derived(stickerPart?.stickers.find((s) => s.name === marked?.sticker));
@@ -142,17 +154,17 @@
         ? faces.length
           ? "Drag a highlighted face to pull it out or push it in. Shift-click adds more faces."
           : "Click a face of a part to choose it."
-        : group.length > 1
-          ? `${group.length} parts are selected. ${tools.find((t) => t.tool === tool)!.hint}`
+        : chosenParts.length > 1
+          ? `${chosenParts.length} parts are selected. ${tools.find((t) => t.tool === tool)!.hint}${chosenParts.some((p) => p.group) ? " Double-click picks one part of a group." : ""}`
           : part
-            ? `“${part.name}” is selected. ${tools.find((t) => t.tool === tool)!.hint} Shift-click selects more.`
-            : "Click a part to select it. Drag to turn the view, right-drag to move it, scroll to zoom.",
+            ? `“${part.name}” is selected. ${tools.find((t) => t.tool === tool)!.hint} Shift-click or Shift-drag selects more.`
+            : "Click a part to select it, Shift-drag to select with a box. Drag to turn the view, right-drag to move it.",
   );
 
   const projects = [{ name: "Ochre project", extensions: ["ochre"] }];
 
   $effect(() => viewport?.show(current.parts));
-  $effect(() => viewport?.select(group, tool === "pull" ? faces : [], tool));
+  $effect(() => viewport?.select(chosenParts, tool === "pull" ? faces : [], tool));
   $effect(() => viewport?.mark(marked));
   // A part or bone picked in the view may be scrolled out of its list.
   $effect(() => {
@@ -192,6 +204,7 @@
   onMount(() => {
     const created = createViewport(stage, {
       pick: choose,
+      boxed: (names) => (picked = [...picked.filter((p) => !names.includes(p)), ...names]),
       brush: () => brush,
       painted: (name) => choose(name),
       chose: (next) => (chosen = next),
@@ -234,13 +247,24 @@
   /** Whether the tool in hand can work on several parts at once. */
   const many = (tool: Tool) => tool === "move" || tool === "turn" || tool === "size";
 
-  function choose(name: string | null, face: number | null = null, add = false) {
+  /** A part of a group stands for the whole of it, unless meant `alone` or the tool takes one part. */
+  function choose(name: string | null, face: number | null = null, add = false, alone = false) {
     if (tool !== "pull" || face === null) faces = [];
     else if (name !== selected || !add) faces = [face];
     else faces = faces.includes(face) ? faces.filter((f) => f !== face) : [...faces, face];
+    const group = current.parts.find((p) => p.name === name)?.group;
+    // The one pointed at comes last, so that it is the part the panel and other tools take.
+    const names =
+      group && !alone && many(tool)
+        ? [...current.parts.filter((p) => p.group === group && p.name !== name).map((p) => p.name), name!]
+        : name
+          ? [name]
+          : [];
     if (add && many(tool)) {
-      if (name) picked = picked.includes(name) ? picked.filter((p) => p !== name) : [...picked, name];
-    } else picked = name ? [name] : [];
+      const others = picked.filter((p) => !names.includes(p));
+      if (name) picked = others.length === picked.length - names.length ? others : [...others, ...names];
+    } else picked = names;
+    if (group && names.length === 1) unfolded = [...new Set([...unfolded, group])];
     if (chosen?.part !== name) chosen = null;
     notice = null;
   }
@@ -540,19 +564,64 @@
   }
 
   function duplicate() {
-    if (!group.length) return;
-    const made = duplicateParts(current, group);
+    if (!chosenParts.length) return;
+    const made = duplicateParts(current, chosenParts);
     change(made.commands, () => (picked = made.names));
   }
 
   function remove() {
-    if (group.length) change(group.map((p) => ({ type: "delete_part", name: p.name })));
+    if (chosenParts.length) change(chosenParts.map((p) => ({ type: "delete_part", name: p.name })));
   }
+
+  /** Puts the chosen parts into a group, a new one if not named; null takes them out. */
+  function regroup(group: string | null = freeName("Group", groups.map((name) => ({ name })))) {
+    const commands = chosenParts
+      .filter((p) => p.group !== group)
+      .map((p) => ({ type: "set_part_group", name: p.name, group }));
+    if (commands.length) change(commands);
+  }
+
+  /** Picks a group by its heading in the list. */
+  function chooseGroup(members: Part[], add: boolean) {
+    if (!many(tool)) pickTool("move");
+    choose(members.at(-1)!.name, null, add);
+  }
+
+  const toggle = (group: string) =>
+    (unfolded = unfolded.includes(group) ? unfolded.filter((g) => g !== group) : [...unfolded, group]);
+
+  const insertModel = () =>
+    run(async () => {
+      shapeMenu?.hidePopover();
+      const path = await open({ filters: projects });
+      if (!path) return;
+      pause();
+      const wanted = fileName(path).replace(/\.[^.]*$/, "");
+      const name = freeName(wanted, groups.map((name) => ({ name })));
+      const command = { type: "insert_project", name, file: path };
+      // A look at it first, to put it beside what is already there.
+      const shown = await invoke<Part[]>("preview", { commands: [command] });
+      const x = (parts: Part[]) => parts.flatMap((p) => p.positions.filter((_, i) => i % 3 === 0));
+      const [mine, others] = [shown.filter((p) => p.group === name), x(current.parts)];
+      const beside = others.length
+        ? others.reduce((a, b) => Math.max(a, b)) - x(mine).reduce((a, b) => Math.min(a, b)) + 0.1
+        : 0;
+      update(await ask("apply", { commands: [{ ...command, position: [+beside.toFixed(3), 0, 0] }] }));
+      if (!many(tool)) pickTool("move");
+      picked = mine.map((p) => p.name);
+      viewport?.show(current.parts);
+      viewport?.frame();
+      return `Added “${name}” as a group. Its skeleton and clips stay in its own file.`;
+    });
 
   function selectAll() {
     if (animating) return;
     if (!many(tool)) pickTool("move");
     picked = current.parts.map((p) => p.name);
+  }
+
+  function groupKey(out: boolean) {
+    if (!animating) regroup(out ? null : undefined);
   }
 
   function hotkey(event: KeyboardEvent) {
@@ -609,6 +678,7 @@
     const action = {
       KeyA: selectAll,
       KeyD: duplicate,
+      KeyG: () => groupKey(event.shiftKey),
       KeyN: newProject,
       KeyO: openProject,
       KeyS: () => saveProject(event.shiftKey),
@@ -684,6 +754,9 @@
       </div>
       <div id="add-shape" class="card menu" popover bind:this={shapeMenu}>
         <AddShapes {add} />
+        <button class="from-file" title="Copy the parts of another project into this one" onclick={insertModel}>
+          <FolderOpen {...icon} />Model from file
+        </button>
       </div>
     {/if}
   </main>
@@ -695,19 +768,53 @@
       {:else}
         <h2>Parts</h2>
         {#if current.parts.length}
+          {#snippet row(p: Part, alone: boolean)}
+            <button
+              class="part"
+              aria-pressed={picked.includes(p.name)}
+              data-primary={p.name === selected || null}
+              title="Select {p.name}. Shift-click selects more."
+              onclick={(event) => choose(p.name, null, event.shiftKey || event.ctrlKey, alone)}
+            >
+              <span class="swatch" style:background={css(p.color)}></span>
+              <span class="name">{alone ? p.name.replace(`${p.group} `, "") : p.name}</span>
+            </button>
+          {/snippet}
           <ul>
-            {#each current.parts as p (p.name)}
+            {#each rows as r (r.part ? `part ${r.part.name}` : `group ${r.group}`)}
               <li>
-                <button
-                  class="part"
-                  aria-pressed={picked.includes(p.name)}
-                  data-primary={p.name === selected || null}
-                  title="Select {p.name}. Shift-click selects more."
-                  onclick={(event) => choose(p.name, null, event.shiftKey || event.ctrlKey)}
-                >
-                  <span class="swatch" style:background={css(p.color)}></span>
-                  <span class="name">{p.name}</span>
-                </button>
+                {#if r.part}
+                  {@render row(r.part, false)}
+                {:else}
+                  {const shown = $derived(unfolded.includes(r.group))}
+                  <div class="group">
+                    <button
+                      class="fold"
+                      aria-expanded={shown}
+                      aria-label="Parts of {r.group}"
+                      title={shown ? "Hide its parts" : "Show its parts"}
+                      onclick={() => toggle(r.group)}
+                    >
+                      <ChevronRight {...icon} />
+                    </button>
+                    <button
+                      class="part"
+                      aria-pressed={r.members.every((m) => picked.includes(m.name))}
+                      title="Select the group {r.group}"
+                      onclick={(event) => chooseGroup(r.members, event.shiftKey || event.ctrlKey)}
+                    >
+                      <span class="name">{r.group}</span>
+                      <span class="count">{r.members.length}</span>
+                    </button>
+                  </div>
+                  {#if shown}
+                    <ul class="members">
+                      {#each r.members as m (m.name)}
+                        <li>{@render row(m, true)}</li>
+                      {/each}
+                    </ul>
+                  {/if}
+                {/if}
               </li>
             {/each}
           </ul>
@@ -751,8 +858,8 @@
           {addPicture}
           {removeSticker}
         />
-      {:else if group.length > 1}
-        <GroupPanel document={current} parts={group} {change} {duplicate} {remove} />
+      {:else if chosenParts.length > 1}
+        <SelectionPanel document={current} parts={chosenParts} {change} {regroup} {duplicate} {remove} />
       {:else if part}
         <Inspector
           bind:this={inspector}
@@ -764,6 +871,7 @@
           {preview}
           {commit}
           {renamed}
+          {regroup}
           {duplicate}
           {remove}
         />
@@ -1009,6 +1117,47 @@
     margin: -12px 0 0;
     padding: 12px 8px 8px;
     background: var(--surface);
+  }
+
+  .group {
+    display: flex;
+    gap: 2px;
+  }
+
+  .group .fold {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 34px;
+    padding: 0;
+    background: none;
+  }
+
+  .group .fold[aria-expanded="true"] :global(svg) {
+    transform: rotate(90deg);
+  }
+
+  .group .part {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .count {
+    margin-left: auto;
+    color: var(--muted);
+  }
+
+  .members {
+    margin: 2px 0 0 36px;
+  }
+
+  .from-file {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    margin-top: 6px;
   }
 
   nav ul :global(button) {

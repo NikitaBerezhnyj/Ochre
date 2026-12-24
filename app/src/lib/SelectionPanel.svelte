@@ -2,15 +2,17 @@
   import Copy from "@lucide/svelte/icons/copy";
   import Trash from "@lucide/svelte/icons/trash";
   import type { Command, Document, Part, Vector } from "./document";
+  import GroupField from "./GroupField.svelte";
 
   type Props = {
     document: Document;
     parts: Part[];
     change: (commands: Command[]) => void;
+    regroup: (group?: string | null) => void;
     duplicate: () => void;
     remove: () => void;
   };
-  let { document, parts, change, duplicate, remove }: Props = $props();
+  let { document, parts, change, regroup, duplicate, remove }: Props = $props();
 
   const shared = (of: (part: Part) => string | null) =>
     parts.every((p) => of(p) === of(parts[0])) ? (of(parts[0]) ?? "") : null;
@@ -37,6 +39,8 @@
 
 <div class="fields">
   <p>Move, turn or resize them together with the arrows in the view.</p>
+
+  <GroupField all={document.parts} {parts} {regroup} />
 
   <span class="label" title="Paint all of them with one material">Colour</span>
   <div class="swatches" role="group" aria-label="Colours of this project">

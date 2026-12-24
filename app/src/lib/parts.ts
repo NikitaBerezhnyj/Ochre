@@ -18,6 +18,9 @@ export const shapes: Shape[] = [
   { label: "Plane", tip: "Add a flat square", command: "add_plane", half: [0.3, 0], sizes: { size: [0.6, 0.6] } },
 ];
 
+/** The names of the groups, in the order of their first parts. */
+export const groupsOf = (parts: Part[]) => [...new Set(parts.flatMap((p) => p.group ?? []))];
+
 export function freeName(wanted: string, taken: { name: string }[]) {
   const names = new Set(taken.map((t) => t.name));
   if (!names.has(wanted)) return wanted;
@@ -71,5 +74,14 @@ export function duplicateParts(document: Document, parts: Part[]) {
     );
     return name;
   });
+  const groups = groupsOf(document.parts).map((name) => ({ name }));
+  for (const { name: group } of [...groups]) {
+    if (document.parts.some((p) => p.group === group && !parts.includes(p))) continue;
+    const copy = freeName(group, groups);
+    groups.push({ name: copy });
+    parts.forEach((part, i) => {
+      if (part.group === group) commands.push({ type: "set_part_group", name: names[i], group: copy });
+    });
+  }
   return { names, commands };
 }

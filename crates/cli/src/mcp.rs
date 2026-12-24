@@ -254,6 +254,11 @@ add_sticker lays it on one spot of a part, such as a logo or a face; set_sticker
 and turns it. paint_picture repeats it over a part or faces, such as bricks or cloth. Neither \
 needs UVs, and both are paint: later paint covers them and clear_paint removes them.
 
+set_part_group puts parts into a named group, which the person selects and moves as one. To build \
+a scene, make each model as its own project and copy it in with insert_project, which takes the \
+file path, a group name, and where and how turned it goes. The copies are called \
+\"group part\" and arrive at rest without the skeleton and clips.
+
 To animate a model, give it bones (add_skeleton fits a whole set to a height, move_bone adjusts \
 them) and bind each part to one with set_part_bone. A bone's head is its joint, in model space. \
 At rest every bone has the model's axes, so for a limb hanging down a negative X rotation swings \

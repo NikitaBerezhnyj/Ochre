@@ -308,3 +308,17 @@ fn imports_a_picture_from_a_file_and_lists_it_without_its_pixels() {
     let error = fails(&dir, &["apply", "m.ochre", &missing]);
     assert!(error.contains("cannot read cat.png"), "{error}");
 }
+
+#[test]
+fn inserts_another_project_named_by_a_relative_path() {
+    let dir = model("insert");
+    ok(&dir, &["new", "scene.ochre"], "");
+    let command = json!({"type": "insert_project", "name": "a", "file": "m.ochre"});
+    ok(&dir, &["apply", "scene.ochre", &command.to_string()], "");
+    let summary: Value = serde_json::from_str(&ok(&dir, &["inspect", "scene.ochre"], "")).unwrap();
+    assert_eq!(summary["parts"][0]["group"], "a");
+
+    let gone = json!({"type": "insert_project", "name": "b", "file": "gone.ochre"});
+    let error = fails(&dir, &["apply", "scene.ochre", &gone.to_string()]);
+    assert!(error.contains("gone.ochre"), "{error}");
+}

@@ -45,7 +45,10 @@ const ACCENT = "#d0902f";
 export type Tool = "move" | "turn" | "size" | "pull" | "cut" | "paint";
 
 export type Events = {
-  pick: (part: string | null, face: number | null, add: boolean) => void;
+  /** `alone` means this part and not its group. */
+  pick: (part: string | null, face: number | null, add: boolean, alone?: boolean) => void;
+  /** The parts wholly inside a box drawn over the view. */
+  boxed: (parts: string[]) => void;
   /** How far `face` moves when `faces` are pulled out by 1, or null if they cannot be. */
   pullAxis: (part: string, faces: number[], face: number) => Promise<Vector | null>;
   /** The loop cut across the edge of `face` nearest to `point`; rejects if there is none. */
@@ -138,7 +141,7 @@ export function createViewport(container: HTMLElement, events: Events) {
 
   /** The chosen part, or the last of several. */
   let selected: Part | undefined;
-  let group: Part[] = [];
+  let together: Part[] = [];
   /** The middle of several chosen parts, which they turn and grow about. */
   const centre = new THREE.Vector3();
   let faces: number[] = [];
@@ -195,7 +198,7 @@ export function createViewport(container: HTMLElement, events: Events) {
       turnedTo = nearest(degrees, Math.abs(rotationAngle) > Math.PI ? turnedTo : turnedFrom);
       return turnedTo.some((value, i) => Math.abs(value - turnedFrom[i]) > 0.001) ? events.turn(turnedTo) : null;
     }
-    if (group.length > 1) return movedGroup();
+    if (together.length > 1) return movedGroup();
     const command: Command = { type: "set_part_transform", name: selected!.name };
     let now: number[] = [];
     let before: number[] = [];
@@ -229,7 +232,7 @@ export function createViewport(container: HTMLElement, events: Events) {
     );
     const still = tool === "move" ? shift.length() < 0.001 : tool === "turn" ? turn.angleTo(new THREE.Quaternion()) < 0.001 : Math.abs(factor - 1) < 0.001;
     if (still) return null;
-    return group.map((part) => {
+    return together.map((part) => {
       const at = new THREE.Vector3(...part.position);
       const command: Command = { type: "set_part_transform", name: part.name };
       if (tool === "move") at.add(shift);
@@ -519,6 +522,59 @@ export function createViewport(container: HTMLElement, events: Events) {
 
   let pressed: { event: PointerEvent; onGizmo: boolean } | null = null;
 
+  /** A Shift-drag that selects with a box; `from` is where it started. */
+  let box: { from: PointerEvent; to: PointerEvent } | null = null;
+  const frameOfBox = document.createElement("div");
+  Object.assign(frameOfBox.style, {
+    position: "fixed",
+    border: "1px solid var(--accent)",
+    background: "rgb(208 144 47 / 0.12)",
+    pointerEvents: "none",
+    display: "none",
+  });
+  container.append(frameOfBox);
+
+  const boxed = () => box && Math.hypot(box.to.clientX - box.from.clientX, box.to.clientY - box.from.clientY) > 4;
+
+  function drawBox() {
+    const { from, to } = box!;
+    Object.assign(frameOfBox.style, {
+      display: boxed() ? "block" : "none",
+      left: `${Math.min(from.clientX, to.clientX)}px`,
+      top: `${Math.min(from.clientY, to.clientY)}px`,
+      width: `${Math.abs(to.clientX - from.clientX)}px`,
+      height: `${Math.abs(to.clientY - from.clientY)}px`,
+    });
+  }
+
+  /** The parts whose every corner is inside the box. */
+  function insideBox() {
+    const { from, to } = box!;
+    const view = canvas.getBoundingClientRect();
+    const [left, right] = [from.clientX, to.clientX].sort((a, b) => a - b);
+    const [top, bottom] = [from.clientY, to.clientY].sort((a, b) => a - b);
+    const point = new THREE.Vector3();
+    return model.children.flatMap((mesh) => {
+      const part = mesh.userData.part as Part | undefined;
+      if (!part?.positions.length) return [];
+      for (let i = 0; i < part.positions.length; i += 3) {
+        point.fromArray(part.positions, i).project(camera);
+        const x = view.left + ((point.x + 1) / 2) * view.width;
+        const y = view.top + ((1 - point.y) / 2) * view.height;
+        if (Math.abs(point.z) > 1 || x < left || x > right || y < top || y > bottom) return [];
+      }
+      return [part.name];
+    });
+  }
+
+  function endBox(keep: boolean) {
+    if (!box) return;
+    if (keep && boxed()) events.boxed(insideBox());
+    box = null;
+    frameOfBox.style.display = "none";
+    controls.enabled = true;
+  }
+
   // Before OrbitControls, so that a press on a selected face does not turn the view.
   canvas.addEventListener(
     "pointerdown",
@@ -533,6 +589,13 @@ export function createViewport(container: HTMLElement, events: Events) {
         painting = { ...drag, x: event.clientX, y: event.clientY };
         if (sticker) events.chose({ part: drag.stroke.name, sticker });
         if (drag.stroke.commands.length) events.preview(drag.stroke.commands);
+        return;
+      }
+      const manyParts = !rig && (tool === "move" || tool === "turn" || tool === "size");
+      if (manyParts && event.button === 0 && event.shiftKey && gizmo.axis === null) {
+        controls.enabled = false;
+        canvas.setPointerCapture(event.pointerId);
+        box = { from: event, to: event };
         return;
       }
       const hit = event.button === 0 && !event.shiftKey ? selectedFaceAt(event) : null;
@@ -564,7 +627,10 @@ export function createViewport(container: HTMLElement, events: Events) {
     pressed = painting ? null : { event, onGizmo: gizmo.axis !== null };
   });
   canvas.addEventListener("pointermove", (event) => {
-    if (painting) {
+    if (box) {
+      box.to = event;
+      drawBox();
+    } else if (painting) {
       brushTo(event);
       outlineBrush(event);
     } else if (pull) {
@@ -591,7 +657,13 @@ export function createViewport(container: HTMLElement, events: Events) {
     unring();
   });
   controls.addEventListener("start", unaim);
+  canvas.addEventListener("dblclick", (event) => {
+    if (rig || gizmo.axis !== null) return;
+    const hit = hitAt(event);
+    if (hit) events.pick(hit.part, hit.face, false, true);
+  });
   canvas.addEventListener("pointercancel", () => {
+    endBox(false);
     endPaint(false);
     endPull(false);
   });
@@ -599,6 +671,7 @@ export function createViewport(container: HTMLElement, events: Events) {
     const start = pressed;
     pressed = null;
     const dragged = !!pull?.distance;
+    endBox(true);
     endPaint(true);
     endPull(true);
     // A press that moved was turning the view or dragging, not choosing.
@@ -764,7 +837,7 @@ export function createViewport(container: HTMLElement, events: Events) {
       return draw();
     }
     const meshes = (model.children as THREE.Mesh[]).filter((mesh) =>
-      rig ? !!rig.selected && carries(mesh, rig.selected) : group.some((p) => p.name === mesh.name),
+      rig ? !!rig.selected && carries(mesh, rig.selected) : together.some((p) => p.name === mesh.name),
     );
     for (const mesh of meshes) {
       // The faint second pass shows a part that others hide.
@@ -873,10 +946,10 @@ export function createViewport(container: HTMLElement, events: Events) {
       proxy.scale.set(1, 1, 1);
       gizmo.setMode("rotate");
       gizmo.attach(proxy);
-    } else if (group.length > 1 && handled) {
+    } else if (together.length > 1 && handled) {
       const bounds = new THREE.Box3();
       for (const mesh of model.children) {
-        if (group.some((p) => p.name === mesh.name)) bounds.expandByObject(mesh);
+        if (together.some((p) => p.name === mesh.name)) bounds.expandByObject(mesh);
       }
       bounds.getCenter(centre);
       proxy.position.copy(centre);
@@ -896,7 +969,7 @@ export function createViewport(container: HTMLElement, events: Events) {
   }
 
   function select(parts: Part[], chosen: number[], using: Tool) {
-    group = parts;
+    together = parts;
     selected = parts.at(-1);
     faces = chosen;
     tool = using;
