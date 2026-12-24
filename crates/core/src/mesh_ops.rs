@@ -16,7 +16,7 @@ const TIE: f32 = 1e-4;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(
     untagged,
-    expecting = "faces must be a list of face ids or one of \"+x\", \"-x\", \"+y\", \"-y\", \"+z\", \"-z\""
+    expecting = "faces must be a list of face ids such as [0, 1], or one direction as a plain string without brackets: \"+x\", \"-x\", \"+y\", \"-y\", \"+z\" or \"-z\""
 )]
 pub enum Faces {
     Ids(Vec<u32>),
