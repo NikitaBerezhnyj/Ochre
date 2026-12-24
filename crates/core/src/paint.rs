@@ -39,6 +39,63 @@ pub struct Texture {
 }
 
 impl Texture {
+    /// Bakes the paint of one part, given the surfaces of its faces. Each face gets a
+    /// piece of the image of its own, flat as the face is seen head on.
+    pub fn bake(part: &Part, faces: &[&Surface]) -> Self {
+        let charts: Vec<Vec<[f32; 2]>> = faces.iter().map(|s| flatten(s)).collect();
+        let extents: Vec<[f32; 2]> = charts
+            .iter()
+            .map(|chart| {
+                chart
+                    .iter()
+                    .fold([0.0, 0.0], |[w, h]: [f32; 2], p| [w.max(p[0]), h.max(p[1])])
+            })
+            .collect();
+        let (size, scale, cells) = pack(&extents);
+
+        let base = faces.first().map_or([0.0; 3], |s| s.color);
+        let mut pixels = vec![bytes(base); (size * size) as usize];
+        let mut uvs = HashMap::new();
+        for ((surface, chart), cell) in faces.iter().zip(&charts).zip(cells) {
+            let corners: Vec<[f32; 2]> = chart
+                .iter()
+                .map(|p| p.map(|c| c * scale + GUTTER as f32 + 0.5))
+                .collect();
+            uvs.insert(
+                surface.face,
+                corners
+                    .iter()
+                    .map(|p| std::array::from_fn(|a| (cell.at[a] as f32 + p[a]) / size as f32))
+                    .collect(),
+            );
+
+            // Where in part space each pixel of the piece is.
+            let places: Vec<[f32; 3]> = (0..cell.size[1])
+                .flat_map(|y| (0..cell.size[0]).map(move |x| [x as f32 + 0.5, y as f32 + 0.5]))
+                .map(|pixel| {
+                    let (triangle, weights) = nearest(&surface.triangles, &corners, pixel);
+                    triangle
+                        .iter()
+                        .zip(weights)
+                        .fold([0.0; 3], |sum, (&corner, weight)| {
+                            let vertex = part.vertices[surface.vertices[corner]];
+                            add(sum, vertex.map(|c| c * weight))
+                        })
+                })
+                .collect();
+            let strokes = reaching(&part.paint, surface.face, &places);
+            if strokes.is_empty() {
+                continue;
+            }
+            for (i, &place) in places.iter().enumerate() {
+                let (x, y) = (i as u32 % cell.size[0], i as u32 / cell.size[0]);
+                let at = (cell.at[1] + y) * size + cell.at[0] + x;
+                pixels[at as usize] = bytes(colour(&strokes, base, place));
+            }
+        }
+        Self { size, pixels, uvs }
+    }
+
     /// Where the corners of a face are on the image, from (0, 0) at the top left to
     /// (1, 1), in the order of the points of its `Surface`.
     pub fn uvs(&self, face: u32) -> &[[f32; 2]] {
@@ -79,7 +136,7 @@ impl Project {
             .map(|part| {
                 let faces: Vec<&Surface> =
                     surfaces.iter().filter(|s| s.part == part.name).collect();
-                (part.name.as_str(), bake(part, &faces))
+                (part.name.as_str(), Texture::bake(part, &faces))
             })
             .collect()
     }
@@ -94,62 +151,6 @@ const PER_FACE: usize = 144;
 /// Pixels around each face that carry its paint on, so that blending never picks up
 /// a neighbour on the image.
 const GUTTER: u32 = 2;
-
-/// Each face gets a piece of the image of its own, flat as the face is seen head on.
-fn bake(part: &Part, faces: &[&Surface]) -> Texture {
-    let charts: Vec<Vec<[f32; 2]>> = faces.iter().map(|s| flatten(s)).collect();
-    let extents: Vec<[f32; 2]> = charts
-        .iter()
-        .map(|chart| {
-            chart
-                .iter()
-                .fold([0.0, 0.0], |[w, h]: [f32; 2], p| [w.max(p[0]), h.max(p[1])])
-        })
-        .collect();
-    let (size, scale, cells) = pack(&extents);
-
-    let base = faces.first().map_or([0.0; 3], |s| s.color);
-    let mut pixels = vec![bytes(base); (size * size) as usize];
-    let mut uvs = HashMap::new();
-    for ((surface, chart), cell) in faces.iter().zip(&charts).zip(cells) {
-        let corners: Vec<[f32; 2]> = chart
-            .iter()
-            .map(|p| p.map(|c| c * scale + GUTTER as f32 + 0.5))
-            .collect();
-        uvs.insert(
-            surface.face,
-            corners
-                .iter()
-                .map(|p| std::array::from_fn(|a| (cell.at[a] as f32 + p[a]) / size as f32))
-                .collect(),
-        );
-
-        // Where in part space each pixel of the piece is.
-        let places: Vec<[f32; 3]> = (0..cell.size[1])
-            .flat_map(|y| (0..cell.size[0]).map(move |x| [x as f32 + 0.5, y as f32 + 0.5]))
-            .map(|pixel| {
-                let (triangle, weights) = nearest(&surface.triangles, &corners, pixel);
-                triangle
-                    .iter()
-                    .zip(weights)
-                    .fold([0.0; 3], |sum, (&corner, weight)| {
-                        let vertex = part.vertices[surface.vertices[corner]];
-                        add(sum, vertex.map(|c| c * weight))
-                    })
-            })
-            .collect();
-        let strokes = reaching(&part.paint, surface.face, &places);
-        if strokes.is_empty() {
-            continue;
-        }
-        for (i, &place) in places.iter().enumerate() {
-            let (x, y) = (i as u32 % cell.size[0], i as u32 / cell.size[0]);
-            let at = (cell.at[1] + y) * size + cell.at[0] + x;
-            pixels[at as usize] = bytes(colour(&strokes, base, place));
-        }
-    }
-    Texture { size, pixels, uvs }
-}
 
 /// The corners of a face in its own plane, the smallest at (0, 0).
 fn flatten(surface: &Surface) -> Vec<[f32; 2]> {
