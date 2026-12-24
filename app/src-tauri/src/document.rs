@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use ochre_core::{Command, Editor, Error, Faces, Project};
+use ochre_core::{Clip, Command, Editor, Error, Faces, Pose, Project};
 use serde::Serialize;
 
 #[derive(Default)]
@@ -22,7 +22,22 @@ pub struct View {
     can_redo: bool,
     parts: Vec<PartView>,
     materials: Vec<MaterialView>,
-    bones: Vec<String>,
+    bones: Vec<BoneView>,
+    clips: Vec<Clip>,
+}
+
+#[derive(Serialize)]
+struct BoneView {
+    name: String,
+    parent: Option<String>,
+    head: [f32; 3],
+}
+
+/// A moment of a clip: the pose, and the matrix of each bone in the order of the view.
+#[derive(Serialize)]
+pub struct Posed {
+    pose: Pose,
+    matrices: Vec<[f32; 16]>,
 }
 
 #[derive(Serialize)]
@@ -87,6 +102,22 @@ impl Document {
         Ok(parts(editor.project()))
     }
 
+    /// The skeleton `time` seconds into a clip, or at rest without one, as it would be
+    /// after the commands, which are not applied.
+    pub fn pose(
+        &self,
+        commands: &[Command],
+        clip: Option<&str>,
+        time: f32,
+    ) -> Result<Posed, Error> {
+        if commands.is_empty() {
+            return posed(self.editor.project(), clip, time);
+        }
+        let mut editor = Editor::new(self.editor.project().clone())?;
+        run(&mut editor, commands)?;
+        posed(editor.project(), clip, time)
+    }
+
     /// How far the middle of `face` moves in model space when `faces` are pulled out by 1.
     pub fn pull_axis(&self, name: &str, faces: Vec<u32>, face: u32) -> Result<[f32; 3], Error> {
         let mut editor = Editor::new(self.editor.project().clone())?;
@@ -133,7 +164,16 @@ impl Document {
                     color: m.color,
                 })
                 .collect(),
-            bones: project.skeleton.iter().map(|b| b.name.clone()).collect(),
+            bones: project
+                .skeleton
+                .iter()
+                .map(|b| BoneView {
+                    name: b.name.clone(),
+                    parent: b.parent.clone(),
+                    head: b.head,
+                })
+                .collect(),
+            clips: project.clips.clone(),
         }
     }
 }
@@ -144,6 +184,25 @@ fn run(editor: &mut Editor, commands: &[Command]) -> Result<(), Error> {
         [command] => editor.apply(command),
         _ => editor.apply_batch(commands),
     }
+}
+
+fn posed(project: &Project, clip: Option<&str>, time: f32) -> Result<Posed, Error> {
+    let pose = match clip {
+        Some(name) => {
+            let clip = project.clip(name)?;
+            // A loop wraps its end onto its start, which would hide a keyframe there.
+            if clip.looping && time >= clip.length {
+                let mut held = clip.clone();
+                held.looping = false;
+                held.pose_at(time)
+            } else {
+                clip.pose_at(time)
+            }
+        }
+        None => Pose::new(),
+    };
+    let matrices = project.posed_matrices(&pose);
+    Ok(Posed { pose, matrices })
 }
 
 fn parts(project: &Project) -> Vec<PartView> {
@@ -246,6 +305,29 @@ mod tests {
         assert!(document.view().parts.is_empty());
         document.redo();
         assert_eq!(document.view().parts.len(), 1);
+    }
+
+    #[test]
+    fn a_pose_follows_the_clip_and_a_preview_of_it_changes_nothing() {
+        let mut document = boxed();
+        document
+            .apply(&commands(
+                r#"[{"type":"add_bone","name":"Root","head":[0,0,0]},
+                    {"type":"add_clip","name":"Wave","length":1,"loop":true},
+                    {"type":"set_keyframe","clip":"Wave","time":0,"pose":{"Root":{}}},
+                    {"type":"set_keyframe","clip":"Wave","time":1,"pose":{"Root":{"rotation":[0,0,90]}}}]"#,
+            ))
+            .unwrap();
+        let turn = |posed: Posed| posed.pose["Root"].rotation[2];
+        assert_eq!(turn(document.pose(&[], Some("Wave"), 0.5).unwrap()), 45.0);
+        assert_eq!(turn(document.pose(&[], Some("Wave"), 1.0).unwrap()), 90.0);
+        assert!(document.pose(&[], None, 0.5).unwrap().pose.is_empty());
+
+        let key = commands(
+            r#"[{"type":"set_keyframe","clip":"Wave","time":0.5,"pose":{"Root":{"rotation":[0,0,10]}}}]"#,
+        );
+        assert_eq!(turn(document.pose(&key, Some("Wave"), 0.5).unwrap()), 10.0);
+        assert_eq!(document.view().clips[0].keyframes.len(), 2);
     }
 
     #[test]

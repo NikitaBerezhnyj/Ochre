@@ -17,6 +17,20 @@ export type Part = {
 
 export type Material = { name: string; color: Vector };
 
+export type Bone = { name: string; parent: string | null; head: Vector };
+
+export type BonePose = { rotation: Vector; translation: Vector };
+
+/** Bones by name; those left out are at rest. */
+export type Pose = Record<string, BonePose>;
+
+export type Keyframe = { time: number; easing: string; pose: Pose };
+
+export type Clip = { name: string; length: number; loop: boolean; keyframes: Keyframe[] };
+
+/** A moment of a clip, with one 4x4 column-major matrix per bone. */
+export type Posed = { pose: Pose; matrices: number[][] };
+
 export type Document = {
   path: string | null;
   unsaved: boolean;
@@ -24,7 +38,8 @@ export type Document = {
   canRedo: boolean;
   parts: Part[];
   materials: Material[];
-  bones: string[];
+  bones: Bone[];
+  clips: Clip[];
 };
 
 /** A `Command` of ochre-core. */

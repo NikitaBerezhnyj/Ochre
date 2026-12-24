@@ -122,8 +122,8 @@
     onchange={(event) => attach(event.currentTarget.value)}
   >
     <option value="">Not attached</option>
-    {#each document.bones as bone (bone)}
-      <option value={bone}>{bone}</option>
+    {#each document.bones as bone (bone.name)}
+      <option value={bone.name}>{bone.name}</option>
     {/each}
   </select>
   {#if !document.bones.length}
