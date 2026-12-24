@@ -33,10 +33,11 @@ While the window has that file open, changes from the AI or the CLI appear there
 
 Export to a name ending in `.glb` for Godot, or `.fbx` for Unity, which reads it without extra packages. Both hold the meshes, materials, painted textures, skeleton and clips.
 
-In Unity, two things need a click:
+In Unity, two things need a click, and one looks odd:
 
 - Paint and pictures stay inside the FBX file until you take them out: select the model, open the Materials tab, press Extract Textures and choose a folder named `Textures` beside the model.
 - Clips do not loop by themselves: on the Animation tab, turn on Loop Time for the ones that should.
+- Until a clip plays, the model stands in the first frame of one of its clips, not in its rest pose.
 
 ## Memory
 
