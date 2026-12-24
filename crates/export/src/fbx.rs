@@ -1,5 +1,6 @@
 //! Binary FBX 7.4, Y up as the model is, but in centimetres, the unit FBX counts in.
 
+use std::collections::{BTreeMap, HashMap};
 use std::io::Cursor;
 
 use fbxcel::low::FbxVersion;
@@ -193,9 +194,9 @@ impl Scene {
     }
 
     /// A node of the scene, `at` metres from its parent.
-    fn model(&mut self, name: &str, subclass: &str, at: [f32; 3], parent: i64) -> i64 {
+    fn model(&mut self, name: &str, subclass: &str, at: [f32; 3]) -> i64 {
         let at = at.map(|c| c * SCALE);
-        let id = self.object(
+        self.object(
             "Model",
             name,
             "Model",
@@ -209,9 +210,7 @@ impl Scene {
                 leaf("Shading", true),
                 leaf("Culling", "CullingOff"),
             ],
-        );
-        self.connect(id, parent);
-        id
+        )
     }
 
     /// The bones under one node of their own, in the order of the skeleton.
@@ -219,15 +218,16 @@ impl Scene {
         if project.skeleton.is_empty() {
             return Vec::new();
         }
-        let armature = self.model(&free(project, "Armature"), "Null", [0.0; 3], ROOT);
-        self.attribute(armature, "Null");
+        let armature = self.model(&free(project, "Armature"), "Null", [0.0; 3]);
+        self.connect(armature, ROOT);
+        self.attribute(armature, "Null", "Null");
         let joints: Vec<Joint> = project
             .skeleton
             .iter()
             .map(|bone| {
                 let at = rest(project, &bone.name);
-                let model = self.model(&bone.name, "LimbNode", at, armature);
-                self.attribute(model, "Skeleton");
+                let model = self.model(&bone.name, "LimbNode", at);
+                self.attribute(model, "LimbNode", "Skeleton");
                 Joint {
                     model,
                     cluster: self.id(),
@@ -236,28 +236,16 @@ impl Scene {
             .collect();
         // A bone may come before its parent, so they are connected once all have ids.
         for (bone, this) in project.skeleton.iter().zip(&joints) {
-            if let Some(parent) = &bone.parent {
-                let parent = joints[joint(project, parent)].model;
-                let link = self
-                    .connections
-                    .iter_mut()
-                    .find(|c| matches!(c.values[1], Value::I64(child) if child == this.model))
-                    .expect("every model is connected");
-                link.values[2] = parent.into();
-            }
+            let parent = bone.parent.as_ref();
+            let parent = parent.map_or(armature, |p| joints[joint(project, p)].model);
+            self.connect(this.model, parent);
         }
         joints
     }
 
-    fn attribute(&mut self, model: i64, flag: &str) {
-        let subclass = if flag == "Null" { "Null" } else { "LimbNode" };
-        let id = self.object(
-            "NodeAttribute",
-            "",
-            "NodeAttribute",
-            subclass,
-            [leaf("TypeFlags", flag)],
-        );
+    fn attribute(&mut self, model: i64, subclass: &str, flag: &str) {
+        let flags = [leaf("TypeFlags", flag)];
+        let id = self.object("NodeAttribute", "", "NodeAttribute", subclass, flags);
         self.connect(id, model);
     }
 
@@ -265,13 +253,14 @@ impl Scene {
         &mut self,
         project: &Project,
         layout: &Layout,
-        textures: &std::collections::HashMap<&str, Texture>,
+        textures: &HashMap<&str, Texture>,
         bones: &[Joint],
     ) {
         let mut materials = vec![None; project.materials.len() + layout.painted.len()];
         for mesh in &layout.meshes {
             let name = free(project, mesh.name);
-            let model = self.model(&name, "Mesh", [0.0; 3], ROOT);
+            let model = self.model(&name, "Mesh", [0.0; 3]);
+            self.connect(model, ROOT);
             // The materials of this mesh, which its faces number from 0.
             let mut used: Vec<usize> = mesh.faces.iter().map(|f| f.0).collect();
             used.sort_unstable();
@@ -300,7 +289,7 @@ impl Scene {
         &mut self,
         project: &Project,
         painted: &[&Part],
-        textures: &std::collections::HashMap<&str, Texture>,
+        textures: &HashMap<&str, Texture>,
         index: usize,
     ) -> i64 {
         let texture = index.checked_sub(project.materials.len());
@@ -484,10 +473,9 @@ impl Scene {
                 ("Lcl Rotation", "R", rotations),
             ] {
                 let axes = ["d|X", "d|Y", "d|Z"];
-                let defaults = axes
-                    .iter()
-                    .zip(values[0])
-                    .map(|(axis, value)| property_of_curve(axis, value));
+                let defaults = axes.iter().zip(values[0]).map(|(axis, value)| {
+                    property(axis, "Number", "", "A", [f64::from(value).into()])
+                });
                 let curves = self.object(
                     "AnimationCurveNode",
                     short,
@@ -566,7 +554,7 @@ impl Scene {
                 .with("Scene")
                 .holding([leaf("RootNode", ROOT)]),
         ]);
-        let mut kinds = std::collections::BTreeMap::from([("GlobalSettings", 1)]);
+        let mut kinds = BTreeMap::from([("GlobalSettings", 1)]);
         for object in &self.objects {
             *kinds.entry(object.name).or_insert(0) += 1;
         }
@@ -595,21 +583,13 @@ impl Scene {
     }
 }
 
-fn property_of_curve(axis: &str, value: f32) -> Node {
-    property(axis, "Number", "", "A", [f64::from(value).into()])
-}
-
 fn pose_node(model: i64, matrix: Vec<f64>) -> Node {
     Node::new("PoseNode").holding([leaf("Node", model), leaf("Matrix", matrix)])
 }
 
 /// Triangles with corners of their own for each face, as in the GLB export. `used` are the
 /// materials of the mesh, in the order they are connected to it.
-fn geometry(
-    textures: &std::collections::HashMap<&str, Texture>,
-    mesh: &Mesh,
-    used: &[usize],
-) -> Vec<Node> {
+fn geometry(textures: &HashMap<&str, Texture>, mesh: &Mesh, used: &[usize]) -> Vec<Node> {
     let mut points = Vec::new();
     let mut polygons = Vec::new();
     let mut normals = Vec::new();
