@@ -11,6 +11,7 @@
   import { loadPaint } from "../lib/paint";
   import PaintPanel from "../lib/PaintPanel.svelte";
   import { addShape, duplicatePart, freeName, shapes } from "../lib/parts";
+  import { sizeSticker, type Chosen } from "../lib/sticker";
   import Timeline from "../lib/Timeline.svelte";
   import { createViewport, type Tool } from "../lib/viewport";
 
@@ -23,6 +24,7 @@
     materials: [],
     bones: [],
     clips: [],
+    pictures: [],
   });
   let animating = $state(false);
   let clipName = $state<string | null>(null);
@@ -43,13 +45,27 @@
   let tool = $state<Tool>("move");
   /** Chosen faces of the selected part, for pulling out. */
   let faces = $state.raw<number[]>([]);
-  let brush = $state.raw<Brush>({ mode: "brush", color: [0.0667, 0.0667, 0.0667], radius: 0.025, softness: 0.2 });
+  let brush = $state.raw<Brush>({
+    mode: "brush",
+    color: [0.0667, 0.0667, 0.0667],
+    radius: 0.025,
+    softness: 0.2,
+    picture: null,
+    repeat: false,
+    width: 0.2,
+    tile: 0.2,
+  });
+  /** The sticker taken hold of last. */
+  let chosen = $state.raw<Chosen | null>(null);
   let notice = $state<{ text: string; failed: boolean } | null>(null);
   let busy = false;
   let stage: HTMLElement;
   let viewport = $state.raw<ReturnType<typeof createViewport>>();
 
   const part = $derived(current.parts.find((p) => p.name === selected));
+  const marked = $derived(tool === "paint" && brush.mode === "picture" && !brush.repeat ? chosen : null);
+  const stickerPart = $derived(current.parts.find((p) => p.name === marked?.part));
+  const sticker = $derived(stickerPart?.stickers.find((s) => s.name === marked?.sticker));
   const clip = $derived(current.clips.find((c) => c.name === clipName) ?? current.clips[0]);
   const bone = $derived(current.bones.find((b) => b.name === boneName));
   const rotation = $derived<Vector>((bone && posed.pose[bone.name]?.rotation) || [0, 0, 0]);
@@ -80,12 +96,23 @@
             ? `“${bone.name}” is selected. Drag a ring to turn it; a keyframe is kept at the playhead.`
             : "Click a joint or a part to choose a bone. Drag the timeline to pick a moment.",
   );
+  const pictureHint = $derived(
+    !brush.picture
+      ? "Press Add picture on the right and choose a PNG or JPEG file."
+      : brush.repeat
+        ? "Click a face to cover it with the picture. Drag beside the model to turn the view."
+        : sticker
+          ? "Drag the sticker to move it, or a corner to resize it. Delete removes it."
+          : "Click a part to stick the picture there. Drag a sticker to move it.",
+  );
   const hint = $derived(
     animating
       ? posingHint
       : !current.parts.length
       ? "Add a shape on the left, or open a project with Ctrl+O."
-      : tool === "paint"
+      : tool === "paint" && brush.mode === "picture"
+        ? pictureHint
+        : tool === "paint"
         ? `${brush.mode === "fill" ? "Click a face to colour it" : brush.mode === "erase" ? "Drag on a part to rub its paint off" : "Drag on a part to paint it"}. Drag beside the model to turn the view.`
         : tool === "cut"
         ? "Point near an edge to see the ring that crosses it, then click to cut there."
@@ -102,6 +129,7 @@
 
   $effect(() => viewport?.show(current.parts));
   $effect(() => viewport?.select(part, tool === "pull" ? faces : [], tool));
+  $effect(() => viewport?.mark(marked));
   $effect(() =>
     viewport?.setRig(
       animating
@@ -137,6 +165,7 @@
       pick: choose,
       brush: () => brush,
       painted: (name) => choose(name),
+      chose: (next) => (chosen = next),
       pullAxis,
       loopAt,
       cut,
@@ -174,6 +203,7 @@
     else if (name !== selected || !add) faces = [face];
     else faces = faces.includes(face) ? faces.filter((f) => f !== face) : [...faces, face];
     selected = name;
+    if (chosen?.part !== name) chosen = null;
     notice = null;
   }
 
@@ -208,6 +238,9 @@
     const kept = next.parts.find((p) => p.name === selected);
     if (!kept) selected = null;
     faces = faces.filter((face) => kept?.faces.includes(face));
+    const holder = next.parts.find((p) => p.name === chosen?.part);
+    if (!holder?.stickers.some((s) => s.name === chosen?.sticker)) chosen = null;
+    if (!next.pictures.includes(brush.picture!)) brush = { ...brush, picture: next.pictures.at(-1) ?? null };
     if (!next.bones.some((b) => b.name === boneName)) boneName = null;
     const shown = next.clips.find((c) => c.name === clipName) ?? next.clips[0];
     clipName = shown?.name ?? null;
@@ -281,6 +314,18 @@
       if (!path) return;
       await invoke("export", { path });
       return `Exported ${fileName(path)}`;
+    });
+
+  const addPicture = () =>
+    run(async () => {
+      const path = await open({ filters: [{ name: "Picture", extensions: ["png", "jpg", "jpeg"] }] });
+      if (!path) return;
+      const wanted = fileName(path).replace(/\.[^.]*$/, "");
+      const name = freeName(wanted, current.pictures.map((name) => ({ name })));
+      update(await ask("apply", { commands: [{ type: "add_picture", name, file: path }] }));
+      brush = { ...brush, picture: name };
+      chosen = null;
+      return `Added “${name}”`;
     });
 
   const step = (command: "undo" | "redo") =>
@@ -424,6 +469,10 @@
     if (selected === from) selected = to;
   }
 
+  function removeSticker() {
+    if (marked) change([{ type: "delete_sticker", name: marked.part, sticker: marked.sticker }]);
+  }
+
   function add(shape: (typeof shapes)[number]) {
     const made = addShape(current, shape, part);
     change(made.commands, () => choose(made.name));
@@ -472,13 +521,18 @@
     }
     if (animating && event.code === "KeyD") return void event.preventDefault();
     if (event.code === "Escape") {
-      if (faces.length) faces = [];
+      if (marked) chosen = null;
+      else if (faces.length) faces = [];
       else choose(null);
       return;
     }
     // With faces chosen, Delete would be expected to remove those, not the part. While
     // painting nothing shows which part is chosen.
-    if (event.code === "Delete") return void (faces.length || tool === "paint" || remove());
+    if (event.code === "Delete") {
+      if (marked) removeSticker();
+      else if (!faces.length && tool !== "paint") remove();
+      return;
+    }
     const picked = tools[["Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6"].indexOf(event.code)];
     if (picked && !event.ctrlKey) return void pickTool(picked.tool);
     if (!event.ctrlKey || event.altKey) return;
@@ -598,7 +652,18 @@
         <p>Select a bone to see how far it is turned.</p>
       {/if}
     {:else if tool === "paint"}
-      <PaintPanel bind:brush {part} {change} />
+      <PaintPanel
+        bind:brush
+        bind:chosen
+        {part}
+        pictures={current.pictures}
+        sticker={stickerPart && sticker ? { part: stickerPart.name, sticker } : null}
+        {change}
+        {preview}
+        {commit}
+        {addPicture}
+        {removeSticker}
+      />
     {:else if part}
       <Inspector
         bind:this={inspector}

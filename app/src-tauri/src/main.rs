@@ -41,7 +41,7 @@ fn export(document: Open, path: PathBuf) -> Result<(), String> {
 
 #[tauri::command]
 fn apply(document: Open, commands: Vec<Command>) -> Result<View, String> {
-    change(&document, |d| d.apply(&commands))
+    change(&document, |d| d.import(commands))
 }
 
 #[tauri::command]

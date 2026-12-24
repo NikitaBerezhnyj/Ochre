@@ -24,8 +24,21 @@ export type Part = {
   paint: string | null;
   /** Where each corner is on the texture. */
   uvs: number[];
+  /** The topmost last. */
+  stickers: Sticker[];
   /** The RGBA pixels of the texture, filled in by `loadPaint`. */
   image?: Uint8Array;
+};
+
+export type Sticker = {
+  name: string;
+  /** In the part's own units. */
+  width: number;
+  rotation: number;
+  /** In the part's own axes. */
+  centre: Vector;
+  /** In model space: top left, top right, bottom right, bottom left. */
+  corners: Vector[];
 };
 
 export type Material = { name: string; color: Vector };
@@ -53,6 +66,8 @@ export type Document = {
   materials: Material[];
   bones: Bone[];
   clips: Clip[];
+  /** The names of the imported pictures. */
+  pictures: string[];
 };
 
 /** A loop cut that could be made: the edge it starts from and the line it would draw. */

@@ -1,19 +1,45 @@
 <script lang="ts">
   import type { Brush } from "./brush";
-  import type { Command, Part, Vector } from "./document";
+  import type { Command, Part, Sticker, Vector } from "./document";
+  import { sizeSticker, span, type Chosen } from "./sticker";
 
   type Props = {
     brush: Brush;
     /** The part painted or chosen last, which the whole-part buttons act on. */
     part: Part | undefined;
     change: (commands: Command[]) => void;
+    /** The names of the imported pictures. */
+    pictures: string[];
+    chosen: Chosen | null;
+    /** The chosen sticker, while its frame is shown. */
+    sticker: { part: string; sticker: Sticker } | null;
+    preview: (commands: Command[]) => void;
+    commit: (commands: Command[] | null) => void;
+    addPicture: () => void;
+    removeSticker: () => void;
   };
-  let { brush = $bindable(), part, change }: Props = $props();
+  let {
+    brush = $bindable(),
+    chosen = $bindable(),
+    part,
+    change,
+    pictures,
+    sticker,
+    preview,
+    commit,
+    addPicture,
+    removeSticker,
+  }: Props = $props();
 
   const modes: { mode: Brush["mode"]; label: string; tip: string }[] = [
     { mode: "brush", label: "Brush", tip: "Draw on a part with a round brush" },
     { mode: "fill", label: "Fill", tip: "Colour whole faces" },
     { mode: "erase", label: "Erase", tip: "Rub paint off, so the part's own colour shows again" },
+    { mode: "picture", label: "Picture", tip: "Put a PNG or JPEG file on a part" },
+  ];
+  const ways = [
+    { repeat: false, label: "Stick", tip: "Lay the picture once, on the spot you click (a sticker)" },
+    { repeat: true, label: "Repeat", tip: "Tile the picture over whole faces, such as bricks or cloth" },
   ];
   const colours = ["#111111", "#ffffff", "#8c8c8c", "#c0392b", "#e8a33d", "#4f8a3c", "#2f6fb0", "#e89aa0"];
 
@@ -21,6 +47,27 @@
   const fromHex = (value: string) => [1, 3, 5].map((i) => +(parseInt(value.slice(i, i + 2), 16) / 255).toFixed(4)) as Vector;
 
   const set = (changes: Partial<Brush>) => (brush = { ...brush, ...changes });
+
+  const width = $derived(sticker ? span(sticker.sticker) : brush.width);
+
+  /** The command of the slider being dragged, so that letting go makes one undo step. */
+  let sliding: Command | null = null;
+
+  function slide(command: Command) {
+    sliding = command;
+    preview([command]);
+  }
+
+  function release() {
+    if (!sliding) return;
+    commit([sliding]);
+    sliding = null;
+  }
+
+  function size(metres: number) {
+    if (sticker) slide(sizeSticker(sticker.part, sticker.sticker, metres / width));
+    else set({ width: metres });
+  }
 </script>
 
 <h2>Paint</h2>
@@ -31,7 +78,81 @@
     {/each}
   </div>
 
-  {#if brush.mode !== "erase"}
+  {#if brush.mode === "picture"}
+    <button title="Choose a PNG or JPEG file to put on the model" onclick={addPicture}>Add picture…</button>
+    {#if pictures.length}
+      <div class="pictures" role="group" aria-label="Pictures">
+        {#each pictures as name (name)}
+          <button
+            title="Use {name}"
+            aria-pressed={brush.picture === name}
+            onclick={() => {
+              set({ picture: name });
+              chosen = null;
+            }}
+          >
+            {name}
+          </button>
+        {/each}
+      </div>
+      <div class="ways" role="group" aria-label="How to put it on">
+        {#each ways as way (way.label)}
+          <button title={way.tip} aria-pressed={brush.repeat === way.repeat} onclick={() => set({ repeat: way.repeat })}>
+            {way.label}
+          </button>
+        {/each}
+      </div>
+
+      {#if brush.repeat}
+        <label for="tile-size" title="How wide one copy of the picture is">
+          Repeat size <output>{Math.round(brush.tile * 100)} cm</output>
+        </label>
+        <input
+          id="tile-size"
+          type="range"
+          min="1"
+          max="200"
+          value={brush.tile * 100}
+          oninput={(event) => set({ tile: event.currentTarget.valueAsNumber / 100 })}
+        />
+      {:else}
+        <label for="sticker-size" title="How wide the sticker is">
+          Size <output>{Math.round(width * 100)} cm</output>
+        </label>
+        <input
+          id="sticker-size"
+          type="range"
+          min="1"
+          max="200"
+          value={width * 100}
+          oninput={(event) => size(event.currentTarget.valueAsNumber / 100)}
+          onchange={release}
+        />
+        {#if sticker}
+          <label for="sticker-turn" title="Turn the sticker on the surface">
+            Turn <output>{Math.round(sticker.sticker.rotation)}°</output>
+          </label>
+          <input
+            id="sticker-turn"
+            type="range"
+            min="-180"
+            max="180"
+            step="5"
+            value={sticker.sticker.rotation}
+            oninput={(event) =>
+              slide({
+                type: "set_sticker",
+                name: sticker.part,
+                sticker: sticker.sticker.name,
+                rotation: event.currentTarget.valueAsNumber,
+              })}
+            onchange={release}
+          />
+          <button title="Take this sticker off (Delete)" onclick={removeSticker}>Remove sticker</button>
+        {/if}
+      {/if}
+    {/if}
+  {:else if brush.mode !== "erase"}
     <span class="label">Colour</span>
     <div class="swatches" role="group" aria-label="Paint colours">
       {#each colours as colour (colour)}
@@ -51,7 +172,7 @@
     </label>
   {/if}
 
-  {#if brush.mode !== "fill"}
+  {#if brush.mode === "brush" || brush.mode === "erase"}
     <label for="brush-size" title="How wide the brush is">Size <output>{+(brush.radius * 200).toFixed(1)} cm</output></label>
     <input
       id="brush-size"
@@ -78,7 +199,16 @@
 
   {#if part}
     <span class="label">{part.name}</span>
-    {#if brush.mode !== "erase"}
+    {#if brush.mode === "picture"}
+      {#if brush.repeat && brush.picture}
+        <button
+          title="Cover all of this part with the picture"
+          onclick={() => change([{ type: "paint_picture", name: part.name, picture: brush.picture, width: brush.tile }])}
+        >
+          Cover whole part
+        </button>
+      {/if}
+    {:else if brush.mode !== "erase"}
       <button
         title="Colour all of this part at once"
         onclick={() => change([{ type: "paint_fill", name: part.name, color: brush.color }])}
@@ -110,17 +240,37 @@
     margin: 0 8px;
   }
 
-  .modes {
+  .modes,
+  .ways {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     gap: 4px;
+  }
+
+  .ways {
+    grid-template-columns: 1fr 1fr;
+    margin-top: 10px;
   }
 
   .modes button {
     padding: 0;
   }
 
-  .modes button[aria-pressed="true"] {
+  .pictures {
+    display: grid;
+    gap: 2px;
+  }
+
+  .pictures button {
+    overflow: hidden;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .modes button[aria-pressed="true"],
+  .ways button[aria-pressed="true"],
+  .pictures button[aria-pressed="true"] {
     background: var(--high);
     box-shadow: inset 0 0 0 1px var(--accent);
   }

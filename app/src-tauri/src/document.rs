@@ -4,7 +4,9 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
-use ochre_core::{Clip, Command, CutEdge, Editor, Error, Faces, Pose, Project, Surface, Texture};
+use ochre_core::{
+    Clip, Command, CutEdge, Editor, Error, Faces, Pose, Project, Sticker, Surface, Texture,
+};
 use serde::Serialize;
 
 #[derive(Default)]
@@ -35,6 +37,8 @@ pub struct View {
     materials: Vec<MaterialView>,
     bones: Vec<BoneView>,
     clips: Vec<Clip>,
+    /// The names of the imported pictures.
+    pictures: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -92,6 +96,8 @@ pub struct PartView {
     paint: Option<String>,
     /// Where each corner is on the texture.
     uvs: Vec<f32>,
+    /// The topmost last.
+    stickers: Vec<Sticker>,
 }
 
 impl Document {
@@ -133,6 +139,14 @@ impl Document {
 
     pub fn export(&self, path: &Path) -> Result<(), Error> {
         ochre_export::export(self.editor.project(), path)
+    }
+
+    /// Applies the commands as one undo step, reading the files they name.
+    pub fn import(&mut self, mut commands: Vec<Command>) -> Result<(), Error> {
+        for command in &mut commands {
+            command.read_file(|path| std::fs::read(path))?;
+        }
+        self.apply(&commands)
     }
 
     /// Applies the commands as one undo step.
@@ -265,6 +279,7 @@ impl Document {
                 })
                 .collect(),
             clips: project.clips.clone(),
+            pictures: project.pictures.iter().map(|p| p.name.clone()).collect(),
         }
     }
 }
@@ -379,6 +394,7 @@ fn parts(project: &Project, baked: &mut Baked) -> Vec<PartView> {
             faces,
             paint,
             uvs,
+            stickers: project.stickers(part),
         }
     });
     let parts = parts.collect();
