@@ -70,7 +70,7 @@ enum Action {
     /// Write a project as a model for a game engine.
     Export {
         file: PathBuf,
-        /// A name ending in .glb.
+        /// A name ending in .glb, or .fbx for Unity.
         out: PathBuf,
     },
     /// Serve the same actions to an AI as MCP tools over stdin and stdout.

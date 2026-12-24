@@ -96,7 +96,7 @@ struct RenderClipArgs {
 
 #[derive(Deserialize, JsonSchema)]
 struct ExportArgs {
-    /// Where to write the model, preferably absolute; the name ends in .glb.
+    /// Where to write the model, preferably absolute; the name ends in .glb, or .fbx for Unity.
     path: PathBuf,
 }
 
@@ -209,8 +209,8 @@ impl Server {
     }
 
     #[tool(
-        description = "Write the open project as a GLB model for a game engine, with its \
-        materials, skeleton and clips."
+        description = "Write the open project as a model for a game engine, with its \
+        materials, skeleton and clips: GLB for Godot, FBX for Unity."
     )]
     fn export(
         &self,

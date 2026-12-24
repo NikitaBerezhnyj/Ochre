@@ -214,7 +214,7 @@ fn draws_a_clip_as_a_contact_sheet() {
 }
 
 #[test]
-fn exports_a_model_and_only_to_glb() {
+fn exports_a_model_only_as_glb_or_fbx() {
     let dir = model("export");
 
     let said = ok(&dir, &["export", "m.ochre", "m.glb"], "");
@@ -225,10 +225,17 @@ fn exports_a_model_and_only_to_glb() {
             .starts_with(b"glTF")
     );
 
+    ok(&dir, &["export", "m.ochre", "m.fbx"], "");
+    assert!(
+        std::fs::read(dir.join("m.fbx"))
+            .unwrap()
+            .starts_with(b"Kaydara FBX Binary")
+    );
+
     // Such as the two names given the wrong way round.
     let before = std::fs::read(dir.join("m.ochre")).unwrap();
     let error = fails(&dir, &["export", "m.ochre", "m.ochre"]);
-    assert!(error.contains(".glb"), "{error}");
+    assert!(error.contains(".glb or .fbx"), "{error}");
     assert_eq!(std::fs::read(dir.join("m.ochre")).unwrap(), before);
 
     ok(&dir, &["new", "empty.ochre"], "");

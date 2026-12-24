@@ -177,8 +177,14 @@ fn creates_changes_inspects_and_renders_a_model() {
             .unwrap()
             .starts_with(b"glTF")
     );
-    let error = server.fails("export", json!({"path": "m.fbx"}));
-    assert!(error.contains(".glb"), "{error}");
+    server.ok("export", json!({"path": "m.fbx"}));
+    assert!(
+        std::fs::read(dir.join("m.fbx"))
+            .unwrap()
+            .starts_with(b"Kaydara FBX Binary")
+    );
+    let error = server.fails("export", json!({"path": "m.obj"}));
+    assert!(error.contains(".glb or .fbx"), "{error}");
 
     let opened = server.ok("open_project", json!({"path": dir.join("m.ochre")}));
     assert!(opened.starts_with("opened "), "{opened}");
