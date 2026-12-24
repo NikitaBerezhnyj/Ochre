@@ -2,7 +2,15 @@
 
 A very simple 3D editor for low-poly game models and their animations, meant for people who know nothing about 3D and for AI clients working through MCP and a CLI.
 
-Early development: models can be built, rendered, given keyframed clips, checked as contact sheets and exported to GLB and FBX through the command line and MCP, and in the window parts can be edited and bones posed into clips by hand. The plan is in [docs/TODO.md](docs/TODO.md).
+## What it does
+
+- Models from simple shapes: boxes, tubes, balls, capsules, cones, planes and turned profiles, with pulling out, insetting, loop cuts, bevel, mirroring, subdividing and smooth shading.
+- Skeletons for people and four-legged creatures, with arms and legs that bend smoothly at the joints, and keyframed clips.
+- Painting with a brush or by command, and pictures as stickers or repeating fills, without UV editing.
+- Everything by hand in the window, and by commands from an AI through MCP or from the command line, which can also render the model to images without a window.
+- Export to GLB and FBX.
+
+[examples/character.ochre](examples/character.ochre) is a painted, animated character that an AI built through MCP. Open it in the window to see what a finished project looks like.
 
 ## Install
 
@@ -13,7 +21,7 @@ npm --prefix app install
 npm --prefix app run bundle
 ```
 
-Run `target/release/bundle/nsis/Ochre_0.1.0_x64-setup.exe`. It installs for the current user into `%LOCALAPPDATA%\Ochre`: the window as `ochre-app.exe` and the command line with the MCP server as `ochre.exe`.
+Run `target/release/bundle/nsis/Ochre_1.0.0_x64-setup.exe`. It installs for the current user into `%LOCALAPPDATA%\Ochre`: the window as `ochre-app.exe` and the command line with the MCP server as `ochre.exe`.
 
 ## Use it from an AI
 
@@ -41,17 +49,17 @@ In Unity, two things need a click, and one looks odd:
 
 ## Memory
 
-Release build 0.1.0 on Windows 11 with a 1.8 m humanoid character (17 parts, one walk clip). The window is `ochre-app.exe` and the six WebView2 processes it starts.
+Release build 1.0.0 on Windows 11 with the example character (14 painted and bending parts, idle and walk clips). The window is `ochre-app.exe` and the six WebView2 processes it starts.
 
 | State | Private memory |
 | --- | --- |
 | Empty window | 110 MB |
-| Character open | 115 MB |
-| Walk clip playing for 1 minute | 230 MB |
-| Walk clip playing for 5 minutes | 260 MB |
+| Character open | 200 MB |
+| Walk clip playing for 1 minute | 320 to 340 MB |
+| Walk clip playing for 5 minutes | 350 MB |
 | `ochre.exe mcp`, in addition | 2 MB |
 
-Private memory is the private working set, the figure Task Manager shows. Adding up whole working sets gives 440 to 620 MB, but that counts memory the processes share several times.
+Private memory is the private working set, the figure Task Manager shows. Adding up whole working sets gives a much larger figure, because it counts memory the processes share several times.
 
 ## Build
 
