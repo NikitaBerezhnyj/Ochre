@@ -7,6 +7,7 @@ use crate::mesh_ops;
 use crate::model::unknown;
 use crate::shapes::{self, Mesh};
 use crate::skeleton;
+use crate::skin;
 use crate::subdivide;
 use crate::{
     Bone, Clip, CutEdge, Easing, Error, Face, Faces, Keyframe, Material, Part, Pose, Preset,
@@ -150,8 +151,20 @@ pub enum Command {
         sharp_angle: Option<f32>,
     },
     /// Binds a part rigidly to a bone so that it moves with it; leave out `bone` to
-    /// unbind. The part stays where it is.
+    /// unbind. The part stays where it is, and no longer bends.
     SetPartBone { name: String, bone: Option<String> },
+    /// Makes one continuous part, such as an arm or a leg, bend smoothly at joints:
+    /// `bones` is a chain from the top down, such as ["UpperArm_L", "LowerArm_L"], and
+    /// each vertex gets skin weights from where it is at rest. `blend` is how many metres
+    /// around each joint share the two bones; left out, the length of the shorter bone. The part
+    /// needs rings of vertices around each joint, so first cut it there with `loop_cut`
+    /// (cylinders, boxes and capsules have none along their sides). Run it again after
+    /// moving the part or the bones, or cutting it further.
+    BendPart {
+        name: String,
+        bones: Vec<String>,
+        blend: Option<f32>,
+    },
     /// Moves, turns and resizes faces around their middle, in the part's own axes.
     /// Neighbouring faces stretch to follow.
     TransformFaces {
@@ -464,8 +477,11 @@ impl Command {
                 if let Some(target) = &target {
                     bone(project, target)?;
                 }
-                part(project, &name)?.bone = target;
+                let part = part(project, &name)?;
+                part.bone = target;
+                part.weights.clear();
             }
+            Self::BendPart { name, bones, blend } => skin::bend(project, &name, &bones, blend)?,
             Self::TransformFaces {
                 name,
                 faces,
@@ -503,11 +519,18 @@ impl Command {
                 let mut copy = part(project, &name)?.clone();
                 copy.name = new_name;
                 mesh_ops::mirror(&mut copy);
-                copy.bone = copy.bone.map(|bone| {
+                let mirrored = |bone: String| {
                     skeleton::other_side(&bone)
                         .filter(|other| project.skeleton.iter().any(|b| &b.name == other))
                         .unwrap_or(bone)
-                });
+                };
+                copy.bone = copy.bone.map(mirrored);
+                for weights in &mut copy.weights {
+                    *weights = std::mem::take(weights)
+                        .into_iter()
+                        .map(|(bone, weight)| (mirrored(bone), weight))
+                        .collect();
+                }
                 project.parts.push(copy);
             }
             Self::BevelPart { name, amount } => mesh_ops::bevel(part(project, &name)?, amount)?,
@@ -626,6 +649,7 @@ fn push_part(
         name,
         material,
         bone: None,
+        weights: Vec::new(),
         smooth: None,
         transform,
         vertices,

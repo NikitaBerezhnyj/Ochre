@@ -100,6 +100,11 @@ pub(crate) fn rename(project: &mut Project, name: &str, new_name: String) {
             *reference = Some(new_name.clone());
         }
     }
+    for weights in project.parts.iter_mut().flat_map(|p| &mut p.weights) {
+        if let Some(weight) = weights.remove(name) {
+            weights.insert(new_name.clone(), weight);
+        }
+    }
     for key in project.clips.iter_mut().flat_map(|c| &mut c.keyframes) {
         if let Some(pose) = key.pose.remove(name) {
             key.pose.insert(new_name.clone(), pose);
@@ -115,6 +120,21 @@ pub(crate) fn rename(project: &mut Project, name: &str, new_name: String) {
 /// `parent` takes over what hung on the bone.
 pub(crate) fn delete(project: &mut Project, name: &str, parent: Option<String>) {
     project.skeleton.retain(|b| b.name != name);
+    for part in &mut project.parts {
+        let weighted = part.weights.iter().any(|w| w.contains_key(name));
+        match &parent {
+            // What hung on a root bone is left unbound, so it stops bending too.
+            None if weighted || part.bone.as_deref() == Some(name) => part.weights.clear(),
+            None => {}
+            Some(parent) => {
+                for weights in &mut part.weights {
+                    if let Some(weight) = weights.remove(name) {
+                        *weights.entry(parent.clone()).or_default() += weight;
+                    }
+                }
+            }
+        }
+    }
     let parents = project.skeleton.iter_mut().map(|b| &mut b.parent);
     let bound = project.parts.iter_mut().map(|p| &mut p.bone);
     for reference in parents.chain(bound) {

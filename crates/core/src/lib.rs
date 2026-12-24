@@ -7,6 +7,7 @@ mod mesh_ops;
 mod model;
 mod shapes;
 mod skeleton;
+mod skin;
 mod subdivide;
 
 pub use command::Command;
@@ -16,6 +17,7 @@ pub use loop_cut::{Axis, CutEdge};
 pub use mesh_ops::{Direction, Faces};
 pub use model::{Bone, BonePose, Clip, Easing, Face, Keyframe, Material, Part, Project, Transform};
 pub use skeleton::Preset;
+pub use skin::Weights;
 
 /// A message saying what was wrong, meant to be shown to a person or an AI.
 #[derive(Debug, Clone, PartialEq)]

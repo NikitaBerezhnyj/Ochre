@@ -4,7 +4,8 @@ use std::path::Path;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Pose};
+use crate::skin::MAX_BONES;
+use crate::{Error, Pose, Weights};
 
 const VERSION: u32 = 1;
 
@@ -34,6 +35,10 @@ pub struct Part {
     pub name: String,
     pub material: String,
     pub bone: Option<String>,
+    /// For a part that bends, the bones each vertex follows, in the order of `vertices`;
+    /// `bone` is then where the bending starts. Empty for a part bound rigidly.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub weights: Vec<Weights>,
     /// Shaded as a rounded surface, except across edges where faces meet at more than
     /// this many degrees; absent for flat faces.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -210,6 +215,7 @@ impl Project {
             finite(&what, [t.position, t.rotation, t.scale].iter().flatten())?;
             finite(&what, part.vertices.iter().flatten())?;
             validate_faces(part)?;
+            validate_weights(part, &bones)?;
         }
 
         for bone in &self.skeleton {
@@ -290,6 +296,34 @@ fn validate_faces(part: &Part) -> Result<(), Error> {
         }
         if face.vertices.iter().collect::<HashSet<_>>().len() != face.vertices.len() {
             return fail("uses a vertex twice");
+        }
+    }
+    Ok(())
+}
+
+fn validate_weights(part: &Part, bones: &HashSet<&str>) -> Result<(), Error> {
+    if part.weights.is_empty() {
+        return Ok(());
+    }
+    let fail = |problem: &str| {
+        Err(Error::new(format!(
+            "part '{}': its skin weights {problem}",
+            part.name
+        )))
+    };
+    if part.bone.is_none() || part.weights.len() != part.vertices.len() {
+        return fail("need a bone for the part and one entry for each vertex");
+    }
+    for weights in &part.weights {
+        if weights.is_empty() || weights.len() > MAX_BONES {
+            return fail("must name from 1 to 4 bones for each vertex");
+        }
+        if weights.keys().any(|bone| !bones.contains(bone.as_str())) {
+            return fail("name a bone that does not exist");
+        }
+        let total: f32 = weights.values().sum();
+        if !weights.values().all(|&w| w > 0.0) || (total - 1.0).abs() > 1e-3 {
+            return fail("must be more than 0 and add up to 1 for each vertex");
         }
     }
     Ok(())
