@@ -553,7 +553,7 @@ def unmirrored(commands, offset, turn):
 
 
 def ochre(*args, stdin=None):
-    env = {**os.environ, "LOCALAPPDATA": str(OUT / ".no-window")}
+    env = {**os.environ, "LOCALAPPDATA": str(OUT / ".no-window"), "XDG_DATA_HOME": str(OUT / ".no-window")}
     done = subprocess.run([OCHRE, *args], input=stdin, capture_output=True, text=True, encoding="utf-8", env=env)
     if done.returncode:
         sys.exit(f"ochre {' '.join(map(str, args))}\n{done.stderr[-2000:]}")

@@ -1,7 +1,8 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
-  import { open, save } from "@tauri-apps/plugin-dialog";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { ask as confirm, open, save } from "@tauri-apps/plugin-dialog";
   import { onMount, untrack } from "svelte";
   import ArrowUpFromLine from "@lucide/svelte/icons/arrow-up-from-line";
   import Clapperboard from "@lucide/svelte/icons/clapperboard";
@@ -209,8 +210,12 @@
     viewport = created;
     run(async () => load(await ask("view")));
     const listening = listen("changed", changedOutside);
+    const closing = getCurrentWindow().onCloseRequested(async (event) => {
+      if (!(await mayDiscard())) event.preventDefault();
+    });
     return () => {
       listening.then((stop) => stop());
+      closing.then((stop) => stop());
       created.dispose();
     };
   });
@@ -319,10 +324,25 @@
     }
   }
 
-  const newProject = () => run(async () => load(await ask("new_project")));
+  /** Whether the project on screen may be replaced or closed. */
+  async function mayDiscard() {
+    if (!current.unsaved) return true;
+    return confirm(`“${title}” has changes that are not saved. Discard them?`, {
+      title: "Ochre",
+      kind: "warning",
+      okLabel: "Discard",
+      cancelLabel: "Keep editing",
+    });
+  }
+
+  const newProject = () =>
+    run(async () => {
+      if (await mayDiscard()) load(await ask("new_project"));
+    });
 
   const openProject = () =>
     run(async () => {
+      if (!(await mayDiscard())) return;
       const path = await open({ filters: projects });
       if (path) load(await ask("open", { path }));
     });
@@ -333,6 +353,8 @@
       if (choosePath || !current.path) {
         path = await save({ filters: projects, defaultPath: current.path ?? "model.ochre" });
         if (!path) return;
+        // Not every system's dialog adds the extension.
+        if (!/\.ochre$/i.test(path)) path += ".ochre";
       }
       update(await ask("save", { path }));
       return `Saved ${fileName(current.path!)}`;
@@ -341,7 +363,7 @@
   const exportModel = () =>
     run(async () => {
       if (!drawable) return;
-      const path = await save({
+      let path = await save({
         filters: [
           { name: "GLB model", extensions: ["glb"] },
           { name: "FBX model, for Unity", extensions: ["fbx"] },
@@ -349,6 +371,7 @@
         defaultPath: (current.path ?? "model.ochre").replace(/\.ochre$/i, "") + ".glb",
       });
       if (!path) return;
+      if (!/\.(glb|fbx)$/i.test(path)) path += ".glb";
       await invoke("export", { path });
       return `Exported ${fileName(path)}`;
     });
@@ -1050,7 +1073,6 @@
   }
 
   .tools .add {
-    anchor-name: --add;
     background: var(--raised);
   }
 
@@ -1060,9 +1082,9 @@
 
   .menu {
     position: fixed;
-    position-anchor: --add;
-    inset: anchor(top) auto auto anchor(right);
-    margin: -6px 0 0 14px;
+    /* Beside the Add button; anchor positioning is missing from WebKitGTK. */
+    inset: 70px auto auto 88px;
+    margin: 0;
     padding: 8px;
     border: 1px solid var(--high);
     color: var(--text);

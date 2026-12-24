@@ -114,7 +114,8 @@ fn change(
 
 /// Lets the CLI and MCP work on the open project. Returns the discovery file.
 fn link(app: AppHandle) -> Result<PathBuf, Error> {
-    let folder = ochre_link::folder().ok_or_else(|| Error::new("LOCALAPPDATA is not set"))?;
+    let folder =
+        ochre_link::folder().ok_or_else(|| Error::new("no folder for application data"))?;
     ochre_link::serve(&folder, move |file, commands| {
         let served = lock(&app.state()).serve(file, commands);
         if !commands.is_empty() && matches!(served, Some(Ok(_))) {
