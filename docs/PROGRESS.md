@@ -13,3 +13,5 @@ Facts for later sessions that the code does not show.
 - Godot names other nodes before bones, so a node sharing a bone's name renames the bone.
 - To check the window from a script: start `npm --prefix app run tauri dev` with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222` and drive it over CDP. `window.__TAURI_INTERNALS__.invoke` then page reload changes the project without dialogs. Native file dialogs take `WM_SETTEXT` on the file name edit and `WM_COMMAND` 1 (UI Automation does not expose the field).
 - Over CDP, `Input.dispatchMouseEvent` drives the gizmos and face pulling; the native colour picker and select lists do not open that way, so set the value and dispatch `input`/`change`. Reloading a non-empty project frames the camera on its bounds, which moves every screen point.
+- The rings of the Turn gizmo (three.js) turn by sideways pointer travel, not by going round the ring, so a scripted drag along the ring barely turns anything.
+- Stopping the `tauri dev` task can leave `ochre-app.exe` running with the debugging port open; end it by process id.
