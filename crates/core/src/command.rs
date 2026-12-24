@@ -230,6 +230,14 @@ pub enum Command {
         #[serde(default)]
         softness: f32,
     },
+    /// The same brush as `paint_brush`, taking paint off so that the material shows again.
+    EraseBrush {
+        name: String,
+        points: Vec<[f32; 3]>,
+        radius: f32,
+        #[serde(default)]
+        softness: f32,
+    },
     /// Removes paint so that the material shows again: all of it, or only on `faces`.
     ClearPaint { name: String, faces: Option<Faces> },
     /// Adds a mirror image of a part on the other side of the model's X = 0 plane,
@@ -557,7 +565,18 @@ impl Command {
                 points,
                 radius,
                 softness,
-                color,
+                color: Some(color),
+            }),
+            Self::EraseBrush {
+                name,
+                points,
+                radius,
+                softness,
+            } => part(project, &name)?.paint.push(Stroke::Brush {
+                points,
+                radius,
+                softness,
+                color: None,
             }),
             Self::ClearPaint { name, faces } => {
                 let part = part(project, &name)?;

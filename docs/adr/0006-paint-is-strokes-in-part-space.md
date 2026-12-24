@@ -1,6 +1,6 @@
 # Paint is strokes in part space, baked into a texture when needed
 
-A part keeps its paint as an ordered list of strokes: fills naming face ids (or the whole part) and round brushes through points in the part's own axes. No image is stored. `ochre-core` bakes one texture per painted part whenever a renderer or exporter asks, with its own UVs: every face is laid flat into a piece of the image of its own, so there is no UV editor and nothing to unwrap again after a mesh edit. A stored bitmap with stored UVs was rejected because every mesh operation would have to carry both across, and undo snapshots and the `.ochre` file would grow with them.
+A part keeps its paint as an ordered list of strokes: fills naming face ids (or the whole part) and round brushes through points in the part's own axes. A brush without a colour erases, showing whatever the material's colour is at the time. No image is stored. `ochre-core` bakes one texture per painted part whenever a renderer or exporter asks, with its own UVs: every face is laid flat into a piece of the image of its own, so there is no UV editor and nothing to unwrap again after a mesh edit. A stored bitmap with stored UVs was rejected because every mesh operation would have to carry both across, and undo snapshots and the `.ochre` file would grow with them.
 
 What this means for mesh edits:
 

@@ -137,6 +137,23 @@ fn a_dab_paints_a_round_spot_and_reaches_round_an_edge() {
 }
 
 #[test]
+fn an_erasing_brush_uncovers_the_material_even_after_it_changes() {
+    let mut editor = boxed();
+    apply(&mut editor, fill(Value::Null, RED));
+    apply(
+        &mut editor,
+        json!({"type": "erase_brush", "name": "box", "points": [[0.0, 0.0, 1.0]], "radius": 0.3}),
+    );
+    expect(editor.project(), FRONT, GREY);
+    expect(editor.project(), [0.5, 0.0, 1.0], RED);
+    apply(
+        &mut editor,
+        json!({"type": "set_material", "name": "grey", "color": BLUE}),
+    );
+    expect(editor.project(), FRONT, BLUE);
+}
+
+#[test]
 fn a_brush_through_points_draws_a_line() {
     let mut editor = boxed();
     let points = json!([[-0.5, 0.0, 1.0], [0.5, 0.0, 1.0], [0.5, 0.5, 1.0]]);

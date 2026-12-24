@@ -23,7 +23,8 @@ pub enum Stroke {
         radius: f32,
         /// The part of the radius, from 0 to 1, over which the colour fades out.
         softness: f32,
-        color: [f32; 3],
+        /// Without a colour the brush uncovers the material again.
+        color: Option<[f32; 3]>,
     },
 }
 
@@ -286,7 +287,8 @@ fn colour(strokes: &[&Stroke], base: [f32; 3], place: [f32; 3]) -> [f32; 3] {
             color,
         } => {
             let cover = coverage(distance(points, place), *radius, *softness);
-            std::array::from_fn(|a| under[a] + (color[a] - under[a]) * cover)
+            let over = color.unwrap_or(base);
+            std::array::from_fn(|a| under[a] + (over[a] - under[a]) * cover)
         }
     })
 }
@@ -378,7 +380,7 @@ pub(crate) fn validate(part: &Part) -> Result<(), Error> {
                 if !(0.0..=1.0).contains(softness) {
                     return fail("the softness must be from 0 to 1");
                 }
-                Some(*color)
+                *color
             }
         };
         if color.is_some_and(|c| !c.iter().all(|c| (0.0..=1.0).contains(c))) {
