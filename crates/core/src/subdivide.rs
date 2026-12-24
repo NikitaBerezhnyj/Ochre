@@ -8,7 +8,7 @@ use crate::{Error, Part};
 type Vector = [f32; 3];
 
 /// More is no longer a low-poly part, and each further step would have four times as many.
-const MAX_FACES: usize = 10_000;
+pub(crate) const MAX_FACES: usize = 10_000;
 
 struct Edge {
     ends: (usize, usize),

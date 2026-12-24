@@ -21,6 +21,8 @@ pub struct Surface<'a> {
     pub normals: Vec<[f32; 3]>,
     /// Corners, counter-clockwise seen from the front.
     pub points: Vec<[f32; 3]>,
+    /// The index in the part of the vertex at each corner, in the order of `points`.
+    pub vertices: Vec<usize>,
     /// Indices into `points`, covering the face.
     pub triangles: Vec<[usize; 3]>,
 }
@@ -103,6 +105,7 @@ impl Project {
                     normals: vec![normal; points.len()],
                     triangles: triangulate(&points, normal),
                     points,
+                    vertices: corners.clone(),
                 });
             }
             if let Some(sharp) = part.smooth {
