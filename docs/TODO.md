@@ -99,9 +99,46 @@
   - Done when: the example looks like a walking character in the contact sheet and passes the Godot assertions.
   - Check: `cargo test -p ochre-export --test godot_glb`
 
+## feat: smooth modelling
+
+- [ ] feat: add smooth shading and subdivide
+  - Do: a per-part smooth shading setting with a sharp-edge angle, and a `subdivide_part` command (Catmull-Clark, plus a flat mode that only splits faces) with a face count limit and a clear error above it. Both renderers and the GLB export use the resulting normals. MCP gets the commands through `Command`; the window gets a Smooth toggle and a Subdivide button.
+  - Done when: a subdivided box is visibly round in a render, stays closed, and Godot imports the normals.
+  - Check: `cargo test -p ochre-core --test subdivide`
+
+- [ ] feat: add loop cut
+  - Do: a `loop_cut` command that splits a ring of quads starting from an edge (given by two vertex ids, or by part axis and position), with a number of cuts. Stops cleanly at non-quad faces; errors change nothing. In the window: a Cut tool that previews the loop under the pointer.
+  - Done when: cutting a box or cylinder gives the expected faces and keeps it closed; verified in the running app.
+  - Check: `cargo test -p ochre-core --test loop_cut`
+
+## feat: smooth joints
+
+- [ ] feat: bend parts smoothly at joints
+  - Do: skin weights per vertex (up to 4 bones, normalised) with rigid binding still the default. A command that binds a part to a chain of bones with automatic weights and a blend width, so one continuous arm or leg bends at the elbow or knee. Pose evaluation, both renderers, GLB export and the window (a "Bend smoothly" control in the side panel) use them. Mesh operations keep weights sensible on new vertices. Record the decision in docs/adr/.
+  - Done when: a bent limb has no gap or hard fold in a render, and Godot shows the same vertex positions in a pose.
+  - Check: `cargo test -p ochre-core --test weights`
+
+## feat: painting
+
+- [ ] feat: paint on parts from commands
+  - Do: paint is stored as strokes in part space (fill part or faces, brush dabs and lines with colour, radius, softness), so it survives mesh edits; `ochre-core` bakes it into one texture per part with automatic UVs, no UV editor. Commands for painting and clearing, usable by MCP with face ids or 3D points. The CPU renderer and GLB export show the texture. Record the decision in docs/adr/.
+  - Done when: painted colours appear at the right places in renders and in Godot, and undo removes one stroke or batch.
+  - Check: `cargo test -p ochre-core --test paint`
+
+- [ ] feat: paint with a brush in the window
+  - Do: a Paint tool with colour, brush size, softness, fill and erase. One drag is one undo step. The Three.js viewport shows the baked texture.
+  - Done when: a face with eyes can be painted on a character with the mouse; verified in the running app.
+
 ## feat: FBX export
 
 - [ ] feat: export FBX with skeleton and clips
-  - Do: binary FBX in `ochre-export` (`fbxcel` writer or own minimal writer) with the content of the GLB export; mind FBX units (centimetres) and axis settings so size and facing match. Add it to CLI, MCP and the window. Test with Godot headless (it imports FBX) with the same assertions plus model height. Then try Unity 6000.6.0f1 in batch mode to check the import and write the result in docs/PROGRESS.md; a licence or batch failure is not a task failure. If correct import cannot be reached, remove the FBX code, state in `README.md` that only GLB is supported (Unity needs the glTFast package), leave a passing test file and finish the task.
+  - Do: binary FBX in `ochre-export` (`fbxcel` writer or own minimal writer) with the content of the GLB export, including normals, skin weights and textures; mind FBX units (centimetres) and axis settings so size and facing match. Add it to CLI, MCP and the window. Test with Godot headless (it imports FBX) with the same assertions plus model height. Then try Unity 6000.6.0f1 in batch mode to check the import and write the result in docs/PROGRESS.md; a licence or batch failure is not a task failure. If correct import cannot be reached, remove the FBX code, state in `README.md` that only GLB is supported (Unity needs the glTFast package), leave a passing test file and finish the task.
   - Done when: Godot imports the FBX correctly, or FBX is cleanly dropped and documented.
   - Check: `cargo test -p ochre-export --test fbx`
+
+## chore: release 1.0
+
+- [ ] chore: prepare release 1.0
+  - Do: through MCP only, build a smooth, painted character with bending joints and idle and walk clips, look at the renders, export and load it in Godot; fix every defect that gets in the way. Replace `examples/character.ochre` with it. Set version 1.0.0 everywhere, replace the placeholder app icon with a real one, build the release installer, bring `README.md` up to date.
+  - Done when: the installer works and the example passes the Godot assertions.
+  - Check: `cargo test --workspace`
