@@ -55,9 +55,11 @@ pub struct PartView {
     rotation: [f32; 3],
     scale: [f32; 3],
     bone: Option<String>,
+    /// The sharp angle of a smoothly shaded part.
+    smooth: Option<f32>,
     /// Three corners of three numbers per triangle, in model space.
     positions: Vec<f32>,
-    /// One per corner, so that faces are shaded flat.
+    /// One per corner.
     normals: Vec<f32>,
     /// The face id of each triangle.
     faces: Vec<u32>,
@@ -230,7 +232,7 @@ fn parts(project: &Project) -> Vec<PartView> {
                 faces.push(surface.face);
                 for &corner in triangle {
                     positions.extend(surface.points[corner]);
-                    normals.extend(surface.normal);
+                    normals.extend(surface.normals[corner]);
                 }
             }
         }
@@ -244,6 +246,7 @@ fn parts(project: &Project) -> Vec<PartView> {
             rotation: part.transform.rotation,
             scale: part.transform.scale,
             bone: part.bone.clone(),
+            smooth: part.smooth,
             positions,
             normals,
             faces,

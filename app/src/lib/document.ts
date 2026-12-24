@@ -9,6 +9,8 @@ export type Part = {
   rotation: Vector;
   scale: Vector;
   bone: string | null;
+  /** The sharp angle of a smoothly shaded part. */
+  smooth: number | null;
   positions: number[];
   normals: number[];
   /** The face id of each triangle. */
