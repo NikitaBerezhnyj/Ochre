@@ -28,6 +28,10 @@ _Avoid_: rig, armature
 A named joint that parts are attached to and that turns them.
 _Avoid_: joint
 
+**Skin weights**:
+How much each bone carries each vertex of a part that bends smoothly.
+_Avoid_: vertex groups, influences
+
 **Pose**:
 The rotation and offset of bones at one moment.
 
