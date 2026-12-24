@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::mesh_ops::{add, drop_unused_vertices, edges, is_convex, mean, points, push_face};
+use crate::mesh_ops::{add, drop_unused_vertices, edges, is_convex, mean, points, push_piece};
 use crate::{Error, Part, skin};
 
 type Vector = [f32; 3];
@@ -124,7 +124,7 @@ pub(crate) fn subdivide(part: &mut Part, flat: bool) -> Result<(), Error> {
             if i == 0 {
                 part.faces[f].vertices = quad;
             } else {
-                push_face(part, quad);
+                push_piece(part, f, quad);
             }
         }
     }

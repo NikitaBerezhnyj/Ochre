@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Face, Part, skin};
+use crate::{Error, Face, Part, paint, skin};
 
 type Vector = [f32; 3];
 
@@ -37,6 +37,11 @@ pub enum Direction {
     PlusZ,
     #[serde(rename = "-z")]
     MinusZ,
+}
+
+pub(crate) fn face_ids(part: &Part, faces: &Faces) -> Result<Vec<u32>, Error> {
+    let selected = select(part, faces)?;
+    Ok(selected.into_iter().map(|i| part.faces[i].id).collect())
 }
 
 /// Indices into `part.faces`, in that order.
@@ -186,7 +191,7 @@ pub(crate) fn inset_faces(part: &mut Part, faces: &Faces, amount: f32) -> Result
         );
         for j in 0..count {
             let k = (j + 1) % count;
-            push_face(part, vec![outer[j], outer[k], first + k, first + j]);
+            push_piece(part, i, vec![outer[j], outer[k], first + k, first + j]);
         }
     }
     Ok(())
@@ -462,6 +467,12 @@ pub(crate) fn push_face(part: &mut Part, vertices: Vec<usize>) {
     part.next_face_id += 1;
 }
 
+/// Adds a face cut from the one at `of`, which hands its paint on.
+pub(crate) fn push_piece(part: &mut Part, of: usize, vertices: Vec<usize>) {
+    paint::inherit(part, part.faces[of].id, part.next_face_id);
+    push_face(part, vertices);
+}
+
 pub(crate) fn drop_unused_vertices(part: &mut Part) {
     let used: HashSet<usize> = part
         .faces
@@ -539,7 +550,7 @@ pub(crate) fn dot(a: Vector, b: Vector) -> f32 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
-fn cross(a: Vector, b: Vector) -> Vector {
+pub(crate) fn cross(a: Vector, b: Vector) -> Vector {
     std::array::from_fn(|i| {
         let (j, k) = ((i + 1) % 3, (i + 2) % 3);
         a[j] * b[k] - a[k] * b[j]

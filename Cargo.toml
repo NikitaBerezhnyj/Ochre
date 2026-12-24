@@ -2,6 +2,10 @@
 resolver = "3"
 members = ["crates/core", "crates/render", "crates/export", "crates/link", "crates/cli", "app/src-tauri"]
 
+# Paint is baked while the brush moves, which unoptimised code is too slow for.
+[profile.dev.package.ochre-core]
+opt-level = 2
+
 [workspace.package]
 version = "0.1.0"
 edition = "2024"

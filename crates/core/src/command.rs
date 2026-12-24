@@ -1,3 +1,7 @@
+use std::path::{Path, PathBuf};
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -5,20 +9,21 @@ use crate::clips;
 use crate::loop_cut;
 use crate::mesh_ops;
 use crate::model::unknown;
+use crate::paint;
 use crate::shapes::{self, Mesh};
 use crate::skeleton;
 use crate::skin;
 use crate::subdivide;
 use crate::{
-    Bone, Clip, CutEdge, Easing, Error, Face, Faces, Keyframe, Material, Part, Pose, Preset,
-    Project, Transform,
+    Bone, Clip, CutEdge, Easing, Error, Face, Faces, Keyframe, Material, Part, Picture,
+    PictureImage, Pose, Preset, Project, Stroke, Transform,
 };
 
 /// One change to a project. Materials, parts, bones and clips are referred to by name.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
-    /// A colour that parts are painted with.
+    /// A colour and surface finish that parts are made of.
     AddMaterial {
         name: String,
         /// sRGB, each channel from 0 to 1.
@@ -140,7 +145,7 @@ pub enum Command {
         rotation: Option<[f32; 3]>,
         scale: Option<[f32; 3]>,
     },
-    /// Paints a part with another material.
+    /// Gives a part another material. Paint on the part stays.
     SetPartMaterial { name: String, material: String },
     /// Shades a part as a rounded surface or as flat faces; its shape does not change.
     /// Edges where two faces meet at more than `sharp_angle` degrees stay sharp; left
@@ -206,6 +211,93 @@ pub enum Command {
         faces: Faces,
         amount: f32,
     },
+    /// Paints faces of a part in one colour, over the paint already there; leave out
+    /// `faces` to cover the whole part, faces added later included.
+    PaintFill {
+        name: String,
+        /// sRGB, each channel from 0 to 1.
+        color: [f32; 3],
+        faces: Option<Faces>,
+    },
+    /// Paints with a round brush: one point is a dab, several are joined into a line.
+    /// Points and `radius` are in the part's own axes and units, like the face centres
+    /// that inspect lists, and everything within `radius` of the line is painted, on
+    /// whichever face. Paint stays at its place when the mesh is edited.
+    PaintBrush {
+        name: String,
+        /// sRGB, each channel from 0 to 1.
+        color: [f32; 3],
+        points: Vec<[f32; 3]>,
+        radius: f32,
+        /// The part of the radius, from 0 to 1, over which the colour fades out; 0 gives a
+        /// crisp edge.
+        #[serde(default)]
+        softness: f32,
+    },
+    /// The same brush as `paint_brush`, taking paint off so that the material shows again.
+    EraseBrush {
+        name: String,
+        points: Vec<[f32; 3]>,
+        radius: f32,
+        #[serde(default)]
+        softness: f32,
+    },
+    /// Imports a PNG or JPEG into the project, to put on parts with `add_sticker` or
+    /// `paint_picture`. It is stored in the project, at most 1024 pixels a side.
+    AddPicture {
+        name: String,
+        /// Path of the file, preferably absolute.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<PathBuf>,
+        /// The content of the file in base64, which `read_file` fills in.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(skip)]
+        data: Option<String>,
+    },
+    /// Only a picture that no part shows can be deleted.
+    DeletePicture { name: String },
+    /// Lays a picture once onto a part, around `position` on its surface, upright unless
+    /// turned. The height follows from the picture. Clear parts of a PNG show what is under.
+    AddSticker {
+        name: String,
+        /// A name for this sticker, its own within the part.
+        sticker: String,
+        picture: String,
+        /// In the part's own axes, like the face centres that inspect lists. It is moved
+        /// flat onto the face the sticker lies on.
+        position: [f32; 3],
+        /// Of the picture, in the part's own units.
+        width: f32,
+        /// Degrees counter-clockwise seen from outside.
+        #[serde(default)]
+        rotation: f32,
+        /// The face the sticker faces the way of; the nearest to `position` if left out.
+        face: Option<u32>,
+    },
+    /// Changes only the given properties of a sticker. A new `position` or `face` lays it
+    /// on the surface there.
+    SetSticker {
+        name: String,
+        sticker: String,
+        picture: Option<String>,
+        position: Option<[f32; 3]>,
+        width: Option<f32>,
+        rotation: Option<f32>,
+        face: Option<u32>,
+    },
+    /// Takes a sticker off its part.
+    DeleteSticker { name: String, sticker: String },
+    /// Repeats a picture over faces of a part, over the paint already there; leave out
+    /// `faces` to cover the whole part, faces added later included.
+    PaintPicture {
+        name: String,
+        picture: String,
+        /// The width of one repeat, in the part's own units.
+        width: f32,
+        faces: Option<Faces>,
+    },
+    /// Removes paint so that the material shows again: all of it, or only on `faces`.
+    ClearPaint { name: String, faces: Option<Faces> },
     /// Adds a mirror image of a part on the other side of the model's X = 0 plane,
     /// with the same face ids. A `_L` or `_R` bone is swapped for its counterpart.
     MirrorPart { name: String, new_name: String },
@@ -316,6 +408,22 @@ fn default_roughness() -> f32 {
 }
 
 impl Command {
+    /// Reads the file an `add_picture` command names into the command, so that it can
+    /// be applied anywhere, also by an app that runs elsewhere. Core itself reads no files.
+    pub fn read_file(
+        &mut self,
+        read: impl FnOnce(&Path) -> std::io::Result<Vec<u8>>,
+    ) -> Result<(), Error> {
+        if let Self::AddPicture { file, data, .. } = self
+            && let Some(path) = file.take()
+        {
+            let bytes = read(&path)
+                .map_err(|e| Error::new(format!("cannot read {}: {e}", path.display())))?;
+            *data = Some(STANDARD.encode(bytes));
+        }
+        Ok(())
+    }
+
     /// May leave the project invalid; the editor validates afterwards.
     pub(crate) fn apply(&self, project: &mut Project) -> Result<(), Error> {
         match self.clone() {
@@ -515,10 +623,165 @@ impl Command {
                 faces,
                 amount,
             } => mesh_ops::inset_faces(part(project, &name)?, &faces, amount)?,
+            Self::PaintFill { name, color, faces } => {
+                let part = part(project, &name)?;
+                let faces = faces.map(|f| mesh_ops::face_ids(part, &f)).transpose()?;
+                let color = Some(color);
+                part.paint.push(Stroke::Fill { faces, color });
+            }
+            Self::PaintBrush {
+                name,
+                color,
+                points,
+                radius,
+                softness,
+            } => part(project, &name)?.paint.push(Stroke::Brush {
+                points,
+                radius,
+                softness,
+                color: Some(color),
+            }),
+            Self::EraseBrush {
+                name,
+                points,
+                radius,
+                softness,
+            } => part(project, &name)?.paint.push(Stroke::Brush {
+                points,
+                radius,
+                softness,
+                color: None,
+            }),
+            Self::AddPicture { name, data, .. } => {
+                let data = data.ok_or_else(|| {
+                    Error::new("add_picture needs the file to import, as its `file`")
+                })?;
+                let file = STANDARD
+                    .decode(data)
+                    .map_err(|e| Error::new(format!("the picture data is not base64: {e}")))?;
+                let image = PictureImage::import(&file)?;
+                project.pictures.push(Picture { name, image });
+            }
+            Self::DeletePicture { name } => {
+                picture(project, &name)?;
+                let users: Vec<&str> = project
+                    .parts
+                    .iter()
+                    .filter(|part| {
+                        part.paint.iter().any(|stroke| {
+                            matches!(stroke,
+                                Stroke::Sticker { picture, .. } | Stroke::Tiles { picture, .. }
+                                    if *picture == name)
+                        })
+                    })
+                    .map(|p| p.name.as_str())
+                    .collect();
+                if !users.is_empty() {
+                    return Err(Error::new(format!(
+                        "picture '{name}' is on {}; take it off these parts first with \
+                         delete_sticker or clear_paint",
+                        users.join(", ")
+                    )));
+                }
+                project.pictures.retain(|p| p.name != name);
+            }
+            Self::AddSticker {
+                name,
+                sticker,
+                picture: shown,
+                position,
+                width,
+                rotation,
+                face,
+            } => {
+                picture(project, &shown)?;
+                let part = part(project, &name)?;
+                let (centre, normal) = paint::lay(part, position, face)?;
+                part.paint.push(Stroke::Sticker {
+                    name: sticker,
+                    picture: shown,
+                    centre,
+                    normal,
+                    rotation,
+                    width,
+                    flipped: false,
+                });
+            }
+            Self::SetSticker {
+                name,
+                sticker,
+                picture: shown,
+                position,
+                width,
+                rotation,
+                face,
+            } => {
+                if let Some(shown) = &shown {
+                    picture(project, shown)?;
+                }
+                let part = part(project, &name)?;
+                let at = paint::sticker(part, &sticker)?;
+                let Stroke::Sticker { centre, .. } = part.paint[at] else {
+                    unreachable!("`sticker` finds stickers only");
+                };
+                let place = (position.is_some() || face.is_some())
+                    .then(|| paint::lay(part, position.unwrap_or(centre), face))
+                    .transpose()?;
+                if let Stroke::Sticker {
+                    picture,
+                    centre,
+                    normal,
+                    rotation: turned,
+                    width: wide,
+                    ..
+                } = &mut part.paint[at]
+                {
+                    if let Some((new_centre, new_normal)) = place {
+                        (*centre, *normal) = (new_centre, new_normal);
+                    }
+                    if let Some(shown) = shown {
+                        *picture = shown;
+                    }
+                    *turned = rotation.unwrap_or(*turned);
+                    *wide = width.unwrap_or(*wide);
+                }
+            }
+            Self::DeleteSticker { name, sticker } => {
+                let part = part(project, &name)?;
+                let at = paint::sticker(part, &sticker)?;
+                part.paint.remove(at);
+            }
+            Self::PaintPicture {
+                name,
+                picture: shown,
+                width,
+                faces,
+            } => {
+                picture(project, &shown)?;
+                let part = part(project, &name)?;
+                let faces = faces.map(|f| mesh_ops::face_ids(part, &f)).transpose()?;
+                part.paint.push(Stroke::Tiles {
+                    faces,
+                    picture: shown,
+                    width,
+                    flipped: false,
+                });
+            }
+            Self::ClearPaint { name, faces } => {
+                let part = part(project, &name)?;
+                match faces {
+                    None => part.paint.clear(),
+                    Some(faces) => {
+                        let faces = Some(mesh_ops::face_ids(part, &faces)?);
+                        part.paint.push(Stroke::Fill { faces, color: None });
+                    }
+                }
+            }
             Self::MirrorPart { name, new_name } => {
                 let mut copy = part(project, &name)?.clone();
                 copy.name = new_name;
                 mesh_ops::mirror(&mut copy);
+                paint::mirror(&mut copy.paint);
                 let mirrored = |bone: String| {
                     skeleton::other_side(&bone)
                         .filter(|other| project.skeleton.iter().any(|b| &b.name == other))
@@ -620,6 +883,11 @@ impl Command {
     }
 }
 
+fn picture<'a>(project: &'a Project, name: &str) -> Result<&'a Picture, Error> {
+    let found = project.pictures.iter().find(|p| p.name == name);
+    found.ok_or_else(|| unknown("picture", name, project.pictures.iter().map(|p| &p.name)))
+}
+
 fn push_shape(
     project: &mut Project,
     name: String,
@@ -655,6 +923,7 @@ fn push_part(
         vertices,
         next_face_id: faces.len() as u32,
         faces,
+        paint: Vec::new(),
     });
 }
 

@@ -5,9 +5,13 @@
   import { onMount, untrack } from "svelte";
   import { clamp, keyAt, keyCommand, latest, newClip, sameTime, snap, STEP, turnCommands } from "../lib/animation";
   import Bones from "../lib/Bones.svelte";
+  import type { Brush } from "../lib/brush";
   import type { Command, Document, Loop, Part, Pose, Posed, Vector } from "../lib/document";
   import Inspector from "../lib/Inspector.svelte";
+  import { loadPaint } from "../lib/paint";
+  import PaintPanel from "../lib/PaintPanel.svelte";
   import { addShape, duplicatePart, freeName, shapes } from "../lib/parts";
+  import { sizeSticker, type Chosen } from "../lib/sticker";
   import Timeline from "../lib/Timeline.svelte";
   import { createViewport, type Tool } from "../lib/viewport";
 
@@ -20,6 +24,7 @@
     materials: [],
     bones: [],
     clips: [],
+    pictures: [],
   });
   let animating = $state(false);
   let clipName = $state<string | null>(null);
@@ -40,12 +45,27 @@
   let tool = $state<Tool>("move");
   /** Chosen faces of the selected part, for pulling out. */
   let faces = $state.raw<number[]>([]);
+  let brush = $state.raw<Brush>({
+    mode: "brush",
+    color: [0.0667, 0.0667, 0.0667],
+    radius: 0.025,
+    softness: 0.2,
+    picture: null,
+    repeat: false,
+    width: 0.2,
+    tile: 0.2,
+  });
+  /** The sticker taken hold of last. */
+  let chosen = $state.raw<Chosen | null>(null);
   let notice = $state<{ text: string; failed: boolean } | null>(null);
   let busy = false;
   let stage: HTMLElement;
   let viewport = $state.raw<ReturnType<typeof createViewport>>();
 
   const part = $derived(current.parts.find((p) => p.name === selected));
+  const marked = $derived(tool === "paint" && brush.mode === "picture" && !brush.repeat ? chosen : null);
+  const stickerPart = $derived(current.parts.find((p) => p.name === marked?.part));
+  const sticker = $derived(stickerPart?.stickers.find((s) => s.name === marked?.sticker));
   const clip = $derived(current.clips.find((c) => c.name === clipName) ?? current.clips[0]);
   const bone = $derived(current.bones.find((b) => b.name === boneName));
   const rotation = $derived<Vector>((bone && posed.pose[bone.name]?.rotation) || [0, 0, 0]);
@@ -63,6 +83,7 @@
     { tool: "size", label: "Size", tip: "Stretch or shrink the selected part (3)", hint: "Drag a handle to resize it; the middle one keeps its proportions." },
     { tool: "pull", label: "Pull out", tip: "Pull faces out, or push them in (extrude) (4)", hint: "" },
     { tool: "cut", label: "Cut", tip: "Add a ring of edges around a part (loop cut) (5)", hint: "" },
+    { tool: "paint", label: "Paint", tip: "Paint on the parts (6)", hint: "" },
   ];
   const posingHint = $derived(
     !current.bones.length
@@ -75,12 +96,25 @@
             ? `“${bone.name}” is selected. Drag a ring to turn it; a keyframe is kept at the playhead.`
             : "Click a joint or a part to choose a bone. Drag the timeline to pick a moment.",
   );
+  const pictureHint = $derived(
+    !brush.picture
+      ? "Press Add picture on the right and choose a PNG or JPEG file."
+      : brush.repeat
+        ? "Click a face to cover it with the picture. Drag beside the model to turn the view."
+        : sticker
+          ? "Drag the sticker to move it, or a corner to resize it. Delete removes it."
+          : "Click a part to stick the picture there. Drag a sticker to move it.",
+  );
   const hint = $derived(
     animating
       ? posingHint
       : !current.parts.length
       ? "Add a shape on the left, or open a project with Ctrl+O."
-      : tool === "cut"
+      : tool === "paint" && brush.mode === "picture"
+        ? pictureHint
+        : tool === "paint"
+        ? `${brush.mode === "fill" ? "Click a face to colour it" : brush.mode === "erase" ? "Drag on a part to rub its paint off" : "Drag on a part to paint it"}. Drag beside the model to turn the view.`
+        : tool === "cut"
         ? "Point near an edge to see the ring that crosses it, then click to cut there."
         : tool === "pull"
         ? faces.length
@@ -95,6 +129,7 @@
 
   $effect(() => viewport?.show(current.parts));
   $effect(() => viewport?.select(part, tool === "pull" ? faces : [], tool));
+  $effect(() => viewport?.mark(marked));
   $effect(() =>
     viewport?.setRig(
       animating
@@ -128,6 +163,9 @@
   onMount(() => {
     const created = createViewport(stage, {
       pick: choose,
+      brush: () => brush,
+      painted: (name) => choose(name),
+      chose: (next) => (chosen = next),
       pullAxis,
       loopAt,
       cut,
@@ -141,13 +179,20 @@
       turn: (rotation) => turnCommands(clip!, time, current.bones, settled, { bone: boneName!, rotation }),
     });
     viewport = created;
-    run(async () => load(await invoke<Document>("view")));
+    run(async () => load(await ask("view")));
     const listening = listen("changed", changedOutside);
     return () => {
       listening.then((stop) => stop());
       created.dispose();
     };
   });
+
+  /** Runs a command that answers with the project, and fetches the paint it names. */
+  async function ask(command: string, args?: Record<string, unknown>) {
+    const next = await invoke<Document>(command, args);
+    await loadPaint(next.parts);
+    return next;
+  }
 
   function fileName(path: string) {
     return path.split(/[\\/]/).pop()!;
@@ -158,6 +203,7 @@
     else if (name !== selected || !add) faces = [face];
     else faces = faces.includes(face) ? faces.filter((f) => f !== face) : [...faces, face];
     selected = name;
+    if (chosen?.part !== name) chosen = null;
     notice = null;
   }
 
@@ -192,6 +238,9 @@
     const kept = next.parts.find((p) => p.name === selected);
     if (!kept) selected = null;
     faces = faces.filter((face) => kept?.faces.includes(face));
+    const holder = next.parts.find((p) => p.name === chosen?.part);
+    if (!holder?.stickers.some((s) => s.name === chosen?.sticker)) chosen = null;
+    if (!next.pictures.includes(brush.picture!)) brush = { ...brush, picture: next.pictures.at(-1) ?? null };
     if (!next.bones.some((b) => b.name === boneName)) boneName = null;
     const shown = next.clips.find((c) => c.name === clipName) ?? next.clips[0];
     clipName = shown?.name ?? null;
@@ -203,7 +252,7 @@
   async function changedOutside() {
     if (viewport?.dragging() || timelineDragging || inspectorDragging) return void setTimeout(changedOutside, 100);
     pause();
-    update(await invoke<Document>("view"));
+    update(await ask("view"));
   }
 
   /** For a different project, which is looked at afresh. */
@@ -236,12 +285,12 @@
     }
   }
 
-  const newProject = () => run(async () => load(await invoke<Document>("new_project")));
+  const newProject = () => run(async () => load(await ask("new_project")));
 
   const openProject = () =>
     run(async () => {
       const path = await open({ filters: projects });
-      if (path) load(await invoke<Document>("open", { path }));
+      if (path) load(await ask("open", { path }));
     });
 
   const saveProject = (choosePath = false) =>
@@ -251,7 +300,7 @@
         path = await save({ filters: projects, defaultPath: current.path ?? "model.ochre" });
         if (!path) return;
       }
-      update(await invoke<Document>("save", { path }));
+      update(await ask("save", { path }));
       return `Saved ${fileName(current.path!)}`;
     });
 
@@ -267,10 +316,22 @@
       return `Exported ${fileName(path)}`;
     });
 
+  const addPicture = () =>
+    run(async () => {
+      const path = await open({ filters: [{ name: "Picture", extensions: ["png", "jpg", "jpeg"] }] });
+      if (!path) return;
+      const wanted = fileName(path).replace(/\.[^.]*$/, "");
+      const name = freeName(wanted, current.pictures.map((name) => ({ name })));
+      update(await ask("apply", { commands: [{ type: "add_picture", name, file: path }] }));
+      brush = { ...brush, picture: name };
+      chosen = null;
+      return `Added “${name}”`;
+    });
+
   const step = (command: "undo" | "redo") =>
     run(async () => {
       pause();
-      update(await invoke<Document>(command));
+      update(await ask(command));
     });
 
   /** Applies the commands as one undo step. `then` runs before the new project is looked at. */
@@ -279,7 +340,7 @@
     previewEnded();
     notice = null;
     try {
-      const next = await invoke<Document>("apply", { commands });
+      const next = await ask("apply", { commands });
       then?.();
       update(next);
     } catch (error) {
@@ -325,6 +386,7 @@
           if (!commands) settled = next.pose;
         } else if (commands) {
           const parts = await invoke<Part[]>("preview", { commands });
+          await loadPaint(parts);
           if (asked !== generation) continue;
           previewed = parts;
           viewport?.show(parts);
@@ -407,6 +469,10 @@
     if (selected === from) selected = to;
   }
 
+  function removeSticker() {
+    if (marked) change([{ type: "delete_sticker", name: marked.part, sticker: marked.sticker }]);
+  }
+
   function add(shape: (typeof shapes)[number]) {
     const made = addShape(current, shape, part);
     change(made.commands, () => choose(made.name));
@@ -434,7 +500,7 @@
     }
     // A text field keeps its own Delete, Esc and undo.
     const typing =
-      event.target instanceof HTMLInputElement && !["color", "checkbox"].includes(event.target.type);
+      event.target instanceof HTMLInputElement && !["color", "checkbox", "range"].includes(event.target.type);
     if (typing && !["KeyS", "KeyO", "KeyN"].includes(event.code)) return;
     if (animating && !event.ctrlKey && !(event.target instanceof HTMLSelectElement)) {
       const to = (seconds: number) => clip && seek(clamp(seconds, clip));
@@ -455,13 +521,19 @@
     }
     if (animating && event.code === "KeyD") return void event.preventDefault();
     if (event.code === "Escape") {
-      if (faces.length) faces = [];
+      if (marked) chosen = null;
+      else if (faces.length) faces = [];
       else choose(null);
       return;
     }
-    // With faces chosen, Delete would be expected to remove those, not the part.
-    if (event.code === "Delete") return void (faces.length || remove());
-    const picked = tools[["Digit1", "Digit2", "Digit3", "Digit4", "Digit5"].indexOf(event.code)];
+    // With faces chosen, Delete would be expected to remove those, not the part. While
+    // painting nothing shows which part is chosen.
+    if (event.code === "Delete") {
+      if (marked) removeSticker();
+      else if (!faces.length && tool !== "paint") remove();
+      return;
+    }
+    const picked = tools[["Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6"].indexOf(event.code)];
     if (picked && !event.ctrlKey) return void pickTool(picked.tool);
     if (!event.ctrlKey || event.altKey) return;
     // `code` names the physical key, so these work in any keyboard language.
@@ -579,6 +651,19 @@
       {:else}
         <p>Select a bone to see how far it is turned.</p>
       {/if}
+    {:else if tool === "paint"}
+      <PaintPanel
+        bind:brush
+        bind:chosen
+        {part}
+        pictures={current.pictures}
+        sticker={stickerPart && sticker ? { part: stickerPart.name, sticker } : null}
+        {change}
+        {preview}
+        {commit}
+        {addPicture}
+        {removeSticker}
+      />
     {:else if part}
       <Inspector
         bind:this={inspector}
@@ -694,7 +779,7 @@
     margin: 0 8px;
   }
 
-  :global(input:not([type="color"], [type="checkbox"])),
+  :global(input:not([type="color"], [type="checkbox"], [type="range"])),
   :global(select) {
     box-sizing: border-box;
     min-height: 34px;

@@ -275,3 +275,28 @@ fn works_on_the_project_in_the_app_that_has_it_open() {
     );
     assert_eq!(std::fs::read(&file).unwrap(), before);
 }
+
+#[test]
+fn imports_a_picture_from_a_file_and_lists_it_without_its_pixels() {
+    let dir = model("picture");
+    // Any PNG will do; a render is one at hand.
+    ok(&dir, &["render", "m.ochre", "logo.png", "--size", "64"], "");
+    apply(
+        &dir,
+        json!({"type": "add_picture", "name": "logo", "file": "logo.png"}),
+    );
+    apply(
+        &dir,
+        json!({"type": "add_sticker", "name": "body", "sticker": "badge", "picture": "logo",
+               "position": [0.0, 0.0, 0.25], "width": 0.5}),
+    );
+    let summary = inspect(&dir, &[]);
+    assert_eq!(
+        summary["pictures"],
+        json!([{"name": "logo", "width": 194, "height": 129}])
+    );
+    assert_eq!(summary["parts"][0]["stickers"][0]["sticker"], "badge");
+    let missing = json!({"type": "add_picture", "name": "cat", "file": "cat.png"}).to_string();
+    let error = fails(&dir, &["apply", "m.ochre", &missing]);
+    assert!(error.contains("cannot read cat.png"), "{error}");
+}

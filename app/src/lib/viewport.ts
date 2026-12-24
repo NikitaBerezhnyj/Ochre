@@ -5,30 +5,44 @@ import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { nearest } from "./animation";
-import type { Bone, Command, Loop, Part, Vector } from "./document";
+import { brushRim, createStroke, type Brush, type Drag, type Spot } from "./brush";
+import type { Bone, Command, Loop, Part, Sticker, Vector } from "./document";
+import { corners, moveSticker, newSticker, sizeSticker, stickerAt, type Chosen } from "./sticker";
 
 // The light of crates/render, so that the window looks like the images an AI gets.
 const vertexShader = `
   varying vec3 facing;
+  varying vec2 place;
   void main() {
+    place = uv;
     facing = normalMatrix * normal;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `;
 const fragmentShader = `
   uniform vec3 color;
+  #ifdef PAINTED
+  uniform sampler2D map;
+  #endif
   varying vec3 facing;
+  varying vec2 place;
   void main() {
     vec3 n = normalize(facing);
     if (!gl_FrontFacing) n = -n;
     float shade = 0.35 + 0.65 * (0.5 + 0.5 * dot(n, vec3(-0.398, 0.597, 0.697)));
-    gl_FragColor = vec4(color * shade, 1.0);
+    #ifdef PAINTED
+    // The texture already has the material's colour under the paint.
+    vec3 base = texture2D(map, place).rgb;
+    #else
+    vec3 base = color;
+    #endif
+    gl_FragColor = vec4(base * shade, 1.0);
   }
 `;
 
 const ACCENT = "#d0902f";
 
-export type Tool = "move" | "turn" | "size" | "pull" | "cut";
+export type Tool = "move" | "turn" | "size" | "pull" | "cut" | "paint";
 
 export type Events = {
   pick: (part: string | null, face: number | null, add: boolean) => void;
@@ -38,6 +52,12 @@ export type Events = {
   loopAt: (part: string, face: number, point: Vector) => Promise<Loop>;
   /** A click with the Cut tool. */
   cut: (part: string, face: number, point: Vector) => void;
+  /** How to paint now. */
+  brush: () => Brush;
+  /** A drag or a click painted on this part. */
+  painted: (part: string) => void;
+  /** A sticker was taken hold of or made. */
+  chose: (sticker: Chosen) => void;
   /** A drag is under way and would do this. */
   preview: (commands: Command[]) => void;
   /** A drag ended; null means that nothing changed. */
@@ -84,7 +104,9 @@ export function createViewport(container: HTMLElement, events: Events) {
   const outline = new THREE.Group();
   const joints = new THREE.Group();
   const guide = new THREE.Group();
-  scene.add(model, outline, joints, guide);
+  // Apart from the guide, which is cleared whenever the parts are shown again.
+  const ring = new THREE.Group();
+  scene.add(model, outline, joints, guide, ring);
 
   const camera = new THREE.PerspectiveCamera(35, 1, 0.01, 1000);
   const controls = new OrbitControls(camera, canvas);
@@ -123,6 +145,18 @@ export function createViewport(container: HTMLElement, events: Events) {
   let turnedFrom: Vector = [0, 0, 0];
   let turnedTo: Vector = turnedFrom;
   let pull: Pull | null = null;
+  /** A drag with the Paint tool. `x` and `y` are where the pointer was last. */
+  let painting: {
+    stroke: Drag;
+    x: number;
+    y: number;
+    /** A press has to travel before it moves a sticker, or a click would nudge it. */
+    still?: boolean;
+    /** Set when a corner is dragged, to say what the pointer asks for. */
+    resize?: (event: Pointer) => Command;
+  } | null = null;
+  /** The sticker that has a frame and handles. */
+  let marked: Chosen | null = null;
 
   let pending = 0;
   const draw = () => {
@@ -194,7 +228,9 @@ export function createViewport(container: HTMLElement, events: Events) {
     turning = null;
   });
 
-  function rayAt(event: PointerEvent) {
+  type Pointer = { clientX: number; clientY: number };
+
+  function rayAt(event: Pointer) {
     const box = canvas.getBoundingClientRect();
     const at = new THREE.Vector2(
       ((event.clientX - box.left) / box.width) * 2 - 1,
@@ -205,13 +241,140 @@ export function createViewport(container: HTMLElement, events: Events) {
     return ray;
   }
 
-  function hitAt(event: PointerEvent) {
+  function hitAt(event: Pointer) {
     const hit = rayAt(event).intersectObjects(model.children)[0];
     if (!hit) return null;
     const mesh = hit.object as THREE.Mesh;
     const part = mesh.userData.part as Part;
     const bone = rig && part.bends.length ? boneAt(mesh, hit.faceIndex!) : part.bone;
     return { part: part.name, face: part.faces[hit.faceIndex!], point: hit.point, bone };
+  }
+
+  function spotAt(event: Pointer): Spot | null {
+    const hit = rayAt(event).intersectObjects(model.children)[0];
+    if (!hit) return null;
+    const part = hit.object.userData.part as Part;
+    return { part, face: part.faces[hit.faceIndex!], point: hit.point, normal: hit.face!.normal };
+  }
+
+  function unring() {
+    if (!ring.children.length) return;
+    clear(ring);
+    draw();
+  }
+
+  /** Shows where the brush would paint. */
+  function outlineBrush(event: Pointer) {
+    const brush = events.brush();
+    const dabs = brush.mode === "brush" || brush.mode === "erase";
+    const spot = !rig && tool === "paint" && dabs ? spotAt(event) : null;
+    if (!spot) return unring();
+    clear(ring);
+    // Dark under light, to be seen on any paint.
+    for (const [color, size] of [["#070605", 1.06], ["#f3f0ea", 1]] as const) {
+      const geometry = new THREE.BufferGeometry().setFromPoints(brushRim(spot, brush.radius * size));
+      const material = new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true });
+      const rim = new THREE.LineLoop(geometry, material);
+      rim.renderOrder = 4;
+      ring.add(rim);
+    }
+    draw();
+  }
+
+  /** How far apart two points can be on a surface `pixels` apart on screen, seen at a slant. */
+  const reachOf = (pixels: number, at: THREE.Vector3) =>
+    (6 * pixels * 2 * camera.position.distanceTo(at) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) /
+    canvas.clientHeight;
+
+  const sticking = () => {
+    const brush = events.brush();
+    return !rig && tool === "paint" && brush.mode === "picture" && !brush.repeat;
+  };
+
+  function markedSticker() {
+    const mesh = model.children.find((m) => m.name === marked?.part);
+    return (mesh?.userData.part as Part | undefined)?.stickers.find((s) => s.name === marked!.sticker);
+  }
+
+  /** Where a point of the model is on the page. */
+  function onScreen(point: THREE.Vector3) {
+    const box = canvas.getBoundingClientRect();
+    const at = point.project(camera);
+    return new THREE.Vector2(box.left + ((at.x + 1) / 2) * box.width, box.top + ((1 - at.y) / 2) * box.height);
+  }
+
+  /** The chosen sticker, if the pointer is on one of its handles. */
+  function handleAt({ clientX, clientY }: Pointer) {
+    const sticker = sticking() ? markedSticker() : undefined;
+    const at = new THREE.Vector2(clientX, clientY);
+    return sticker && corners(sticker).some((c) => onScreen(c).distanceTo(at) <= 10) ? sticker : null;
+  }
+
+  function resizer(part: string, sticker: Sticker, event: Pointer) {
+    const middle = corners(sticker)
+      .reduce((sum, corner) => sum.add(corner), new THREE.Vector3())
+      .divideScalar(4);
+    const centre = onScreen(middle);
+    const reach = (at: Pointer) => centre.distanceTo(new THREE.Vector2(at.clientX, at.clientY));
+    const from = reach(event);
+    return (to: Pointer) => sizeSticker(part, sticker, reach(to) / from);
+  }
+
+  /** Begins what a press with the Paint tool does, if it is on something to do it to. */
+  function press(event: PointerEvent) {
+    const brush = events.brush();
+    const held = handleAt(event);
+    if (held) {
+      const { part, sticker } = marked!;
+      const stroke: Drag = { name: part, commands: [], add: () => false };
+      return { stroke, sticker, still: true, resize: resizer(part, held, event) };
+    }
+    const spot = spotAt(event);
+    if (!spot) return null;
+    if (brush.mode === "picture") {
+      const under = brush.repeat ? undefined : stickerAt(spot);
+      if (under) {
+        const stroke = moveSticker(under, spot);
+        return { stroke, sticker: stroke.sticker, still: true };
+      }
+      if (!brush.picture) return null;
+    }
+    const added = sticking() ? newSticker(brush, spot.part) : null;
+    const stroke = added ?? createStroke(brush, spot.part);
+    stroke.add(spot, 0);
+    return { stroke, sticker: added?.sticker };
+  }
+
+  /** Paints along the pointer's way since it was last seen, in steps too small to miss a surface. */
+  function brushTo(event: Pointer) {
+    const { stroke, x, y, still, resize } = painting!;
+    const distance = Math.hypot(event.clientX - x, event.clientY - y);
+    if (still && distance <= 4) return;
+    painting!.still = false;
+    if (resize) {
+      stroke.commands[0] = resize(event);
+      return events.preview(stroke.commands);
+    }
+    const steps = Math.max(Math.ceil(distance / 3), 1);
+    let changed = false;
+    for (let i = 1; i <= steps; i++) {
+      const clientX = x + ((event.clientX - x) * i) / steps;
+      const clientY = y + ((event.clientY - y) * i) / steps;
+      const spot = spotAt({ clientX, clientY });
+      changed = stroke.add(spot, spot ? reachOf(distance / steps, spot.point) : 0) || changed;
+    }
+    Object.assign(painting!, { x: event.clientX, y: event.clientY });
+    if (changed) events.preview(stroke.commands);
+  }
+
+  function endPaint(keep: boolean) {
+    if (!painting) return;
+    const { stroke } = painting;
+    painting = null;
+    controls.enabled = true;
+    const made = keep && stroke.commands.length > 0;
+    events.commit(made ? stroke.commands : null);
+    if (keep) events.painted(stroke.name);
   }
 
   /** The joint drawn within a few pixels of the pointer. */
@@ -326,6 +489,17 @@ export function createViewport(container: HTMLElement, events: Events) {
     "pointerdown",
     (event) => {
       (document.activeElement as HTMLElement | null)?.blur();
+      // A press beside the model is left to turn the view.
+      const taken = !rig && tool === "paint" && event.button === 0 ? press(event) : null;
+      if (taken) {
+        controls.enabled = false;
+        canvas.setPointerCapture(event.pointerId);
+        const { sticker, ...drag } = taken;
+        painting = { ...drag, x: event.clientX, y: event.clientY };
+        if (sticker) events.chose({ part: drag.stroke.name, sticker });
+        if (drag.stroke.commands.length) events.preview(drag.stroke.commands);
+        return;
+      }
       const hit = event.button === 0 && !event.shiftKey ? selectedFaceAt(event) : null;
       if (!hit) return;
       controls.enabled = false;
@@ -350,23 +524,47 @@ export function createViewport(container: HTMLElement, events: Events) {
     },
     { capture: true },
   );
-  canvas.addEventListener("pointerdown", (event) => (pressed = { event, onGizmo: gizmo.axis !== null }));
+  canvas.addEventListener("pointerdown", (event) => {
+    // A press that paints is not also a click that chooses.
+    pressed = painting ? null : { event, onGizmo: gizmo.axis !== null };
+  });
   canvas.addEventListener("pointermove", (event) => {
-    if (pull) {
+    if (painting) {
+      brushTo(event);
+      outlineBrush(event);
+    } else if (pull) {
       pull.latest = event;
       drag();
     } else {
-      canvas.style.cursor = !rig && tool === "cut" ? "crosshair" : !event.buttons && selectedFaceAt(event) ? "grab" : "";
+      if (event.buttons) unring();
+      else outlineBrush(event);
+      canvas.style.cursor = cursorAt(event);
       aim(event);
     }
   });
-  canvas.addEventListener("pointerleave", unaim);
+  function cursorAt(event: PointerEvent) {
+    if (!event.buttons && handleAt(event)) return "nwse-resize";
+    if (!event.buttons && sticking()) {
+      const spot = spotAt(event);
+      if (spot && stickerAt(spot)) return "grab";
+    }
+    if (!rig && (tool === "cut" || tool === "paint")) return "crosshair";
+    return !event.buttons && selectedFaceAt(event) ? "grab" : "";
+  }
+  canvas.addEventListener("pointerleave", () => {
+    unaim();
+    unring();
+  });
   controls.addEventListener("start", unaim);
-  canvas.addEventListener("pointercancel", () => endPull(false));
+  canvas.addEventListener("pointercancel", () => {
+    endPaint(false);
+    endPull(false);
+  });
   canvas.addEventListener("pointerup", (event) => {
     const start = pressed;
     pressed = null;
     const dragged = !!pull?.distance;
+    endPaint(true);
     endPull(true);
     // A press that moved was turning the view or dragging, not choosing.
     if (
@@ -486,6 +684,7 @@ export function createViewport(container: HTMLElement, events: Events) {
 
   function clear(group: THREE.Group) {
     for (const child of group.children as THREE.Mesh<THREE.BufferGeometry, THREE.Material>[]) {
+      (child.material as Partial<THREE.ShaderMaterial>).uniforms?.map?.value?.dispose();
       child.geometry.dispose();
       child.material.dispose();
     }
@@ -515,6 +714,11 @@ export function createViewport(container: HTMLElement, events: Events) {
 
   function highlight() {
     clear(outline);
+    // An outline or a highlight would cover the paint, so only a chosen sticker is framed.
+    if (!rig && tool === "paint") {
+      frameSticker();
+      return draw();
+    }
     // Cutting needs every face in sight, and the accent is left to the cut to come.
     if (!rig && tool === "cut") {
       for (const mesh of model.children as THREE.Mesh[]) {
@@ -559,6 +763,26 @@ export function createViewport(container: HTMLElement, events: Events) {
     draw();
   }
 
+  function frameSticker() {
+    const sticker = markedSticker();
+    if (!sticker) return;
+    const points = corners(sticker);
+    const above = { depthTest: false, transparent: true };
+    const geometry = new THREE.BufferGeometry().setFromPoints(points);
+    const rim = new THREE.LineLoop(geometry, new THREE.LineBasicMaterial({ color: ACCENT, ...above }));
+    rim.renderOrder = 2;
+    const size = 12 * window.devicePixelRatio;
+    const material = new THREE.PointsMaterial({ color: ACCENT, map: roundDot, size, sizeAttenuation: false, ...above });
+    const handles = new THREE.Points(new THREE.BufferGeometry().setFromPoints(points), material);
+    handles.renderOrder = 3;
+    outline.add(rim, handles);
+  }
+
+  function mark(sticker: Chosen | null) {
+    marked = sticker;
+    highlight();
+  }
+
   function show(parts: Part[]) {
     unaim();
     clear(model);
@@ -566,8 +790,19 @@ export function createViewport(container: HTMLElement, events: Events) {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute("position", new THREE.Float32BufferAttribute(part.positions, 3));
       geometry.setAttribute("normal", new THREE.Float32BufferAttribute(part.normals, 3));
+      const uniforms: Record<string, THREE.IUniform> = { color: { value: new THREE.Vector3(...part.color) } };
+      if (part.image) {
+        geometry.setAttribute("uv", new THREE.Float32BufferAttribute(part.uvs, 2));
+        const size = Math.sqrt(part.image.length / 4);
+        // Without mipmaps, which would mix each face with its neighbours on the image.
+        const map = new THREE.DataTexture(part.image, size, size);
+        map.magFilter = map.minFilter = THREE.LinearFilter;
+        map.needsUpdate = true;
+        uniforms.map = { value: map };
+      }
       const material = new THREE.ShaderMaterial({
-        uniforms: { color: { value: new THREE.Vector3(...part.color) } },
+        uniforms,
+        defines: part.image ? { PAINTED: "" } : {},
         vertexShader,
         fragmentShader,
         // Planes and open meshes must not vanish when seen from behind.
@@ -619,6 +854,7 @@ export function createViewport(container: HTMLElement, events: Events) {
     faces = chosen;
     tool = using;
     unaim();
+    unring();
     canvas.style.cursor = "";
     place();
     highlight();
@@ -627,6 +863,7 @@ export function createViewport(container: HTMLElement, events: Events) {
   function setRig(next: Rig | null) {
     rig = next;
     unaim();
+    if (rig) unring();
     pose();
     skeleton();
     // A drag owns the gizmo until it ends; a cancelled one has no axis left.
@@ -645,10 +882,12 @@ export function createViewport(container: HTMLElement, events: Events) {
     place();
   }
 
-  const dragging = () => gizmo.dragging || !!pull;
+  const dragging = () => gizmo.dragging || !!pull || !!painting;
 
   function cancel() {
-    if (pull) {
+    if (painting) {
+      endPaint(false);
+    } else if (pull) {
       pressed = null;
       endPull(false);
     } else if (gizmo.dragging) {
@@ -684,10 +923,11 @@ export function createViewport(container: HTMLElement, events: Events) {
     clear(outline);
     clear(joints);
     unaim();
+    unring();
     roundDot.dispose();
     renderer.dispose();
     canvas.remove();
   }
 
-  return { show, select, follow, setRig, restore, dragging, cancel, frame, dispose };
+  return { show, select, mark, follow, setRig, restore, dragging, cancel, frame, dispose };
 }

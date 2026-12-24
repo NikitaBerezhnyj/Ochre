@@ -186,6 +186,27 @@ fn creates_changes_inspects_and_renders_a_model() {
 }
 
 #[test]
+fn imports_a_picture_by_its_path_as_the_server_sees_it() {
+    let (mut server, dir, _) = Server::start("mcp_picture");
+    server.ok("open_project", json!({"path": "m.ochre"}));
+    // Any PNG will do; a render is one at hand.
+    let rendered = Command::new(env!("CARGO_BIN_EXE_ochre"))
+        .args(["render", "m.ochre", "logo.png", "--size", "64"])
+        .current_dir(&dir)
+        .stdout(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(rendered.success());
+    server.ok(
+        "apply",
+        json!({"commands": [{"type": "add_picture", "name": "logo", "file": "logo.png"}]}),
+    );
+    let summary: Value = serde_json::from_str(&server.ok("inspect", json!({}))).unwrap();
+    assert_eq!(summary["pictures"][0]["name"], "logo");
+    server.stop();
+}
+
+#[test]
 fn failures_are_tool_errors_that_change_nothing() {
     let (mut server, dir, _) = Server::start("mcp_errors");
 

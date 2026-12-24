@@ -1,6 +1,6 @@
 //! One view: an orthographic camera, a depth buffer and lit triangles.
 
-use ochre_core::Surface;
+use ochre_core::{Surface, Texture};
 
 use crate::Image;
 
@@ -75,7 +75,7 @@ impl Tile {
     }
 
     /// Both sides are drawn, so that planes and open meshes never vanish.
-    pub fn face(&mut self, index: usize, surface: &Surface) {
+    pub fn face(&mut self, index: usize, surface: &Surface, texture: Option<&Texture>) {
         // Which side is seen is settled once for the face: a smooth normal may tip away
         // near the outline.
         let back = self.camera.view(surface.normal)[2] < 0.0;
@@ -87,10 +87,12 @@ impl Tile {
                 if back { n.map(|c| -c) } else { n }
             })
             .collect();
+        let uvs = texture.map(|t| t.uvs(surface.face));
         for triangle in &surface.triangles {
             let corners = triangle.map(|i| self.project(surface.points[i]));
             let normals = triangle.map(|i| normals[i]);
-            self.triangle(corners, normals, surface.color, index);
+            let paint = texture.zip(uvs.map(|uvs| triangle.map(|i| uvs[i])));
+            self.triangle(corners, normals, surface.color, paint, index);
         }
     }
 
@@ -99,6 +101,7 @@ impl Tile {
         [a, b, c]: [[f32; 3]; 3],
         normals: [[f32; 3]; 3],
         color: [f32; 3],
+        paint: Option<(&Texture, [[f32; 2]; 3])>,
         index: usize,
     ) {
         // Twice the area of the triangle (from, to, p), signed.
@@ -130,6 +133,9 @@ impl Tile {
                     self.depth[at] = near;
                     self.faces[at] = Some(index);
                     let normal = std::array::from_fn(|k| dot(weights, normals.map(|n| n[k])));
+                    let color = paint.map_or(color, |(texture, uvs)| {
+                        texture.sample(std::array::from_fn(|k| dot(weights, uvs.map(|uv| uv[k]))))
+                    });
                     self.image.pixels[at] = shaded(color, normal);
                 }
             }

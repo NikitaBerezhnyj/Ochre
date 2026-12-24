@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::skin::MAX_BONES;
-use crate::{Error, Pose, Weights};
+use crate::{Error, Picture, Pose, Stroke, Weights, paint};
 
 const VERSION: u32 = 1;
 
@@ -14,6 +14,8 @@ const VERSION: u32 = 1;
 pub struct Project {
     pub version: u32,
     pub materials: Vec<Material>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<Picture>,
     pub parts: Vec<Part>,
     pub skeleton: Vec<Bone>,
     pub clips: Vec<Clip>,
@@ -48,6 +50,8 @@ pub struct Part {
     pub faces: Vec<Face>,
     /// Ids of deleted faces are never given out again.
     pub next_face_id: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paint: Vec<Stroke>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -131,6 +135,7 @@ impl Default for Project {
         Self {
             version: VERSION,
             materials: Vec::new(),
+            pictures: Vec::new(),
             parts: Vec::new(),
             skeleton: Vec::new(),
             clips: Vec::new(),
@@ -179,6 +184,7 @@ impl Project {
             )));
         }
         let materials = unique_names("material", self.materials.iter().map(|m| &m.name))?;
+        let pictures = unique_names("picture", self.pictures.iter().map(|p| &p.name))?;
         unique_names("part", self.parts.iter().map(|p| &p.name))?;
         let bones = unique_names("bone", self.skeleton.iter().map(|b| &b.name))?;
         unique_names("clip", self.clips.iter().map(|c| &c.name))?;
@@ -216,6 +222,7 @@ impl Project {
             finite(&what, part.vertices.iter().flatten())?;
             validate_faces(part)?;
             validate_weights(part, &bones)?;
+            paint::validate(part, &pictures)?;
         }
 
         for bone in &self.skeleton {

@@ -4,7 +4,9 @@ mod labels;
 mod overlay;
 mod raster;
 
-use ochre_core::{Error, Project, Surface};
+use std::collections::HashMap;
+
+use ochre_core::{Error, Project, Surface, Texture};
 use raster::{Camera, Tile};
 
 const MARGIN: f32 = 0.08;
@@ -151,8 +153,10 @@ pub fn render(
         .chain(skeleton.iter().map(|b| b.head))
         .collect();
     let bounds = Bounds::of(&points);
+    let textures = project.textures();
     let tiles = views.iter().map(|view| {
-        let mut tile = draw(&surfaces, &points, &bounds, view.camera(), size, labels);
+        let camera = view.camera();
+        let mut tile = draw(&surfaces, &textures, &points, &bounds, camera, size, labels);
         overlay::draw(&mut tile, skeleton);
         tile.image
     });
@@ -193,9 +197,11 @@ pub fn sheet(
         .flat_map(|s| s.points.iter().copied())
         .collect();
     let bounds = Bounds::of(&points);
-    let tiles = posed
-        .iter()
-        .map(|surfaces| draw(surfaces, &points, &bounds, view.camera(), size, None).image);
+    let textures = project.textures();
+    let tiles = posed.iter().map(|surfaces| {
+        let camera = view.camera();
+        draw(surfaces, &textures, &points, &bounds, camera, size, None).image
+    });
     Ok((tiled(tiles.collect(), size), times))
 }
 
@@ -233,6 +239,7 @@ fn tiled(tiles: Vec<Image>, size: u32) -> Image {
 
 fn draw(
     surfaces: &[Surface],
+    textures: &HashMap<&str, Texture>,
     points: &[[f32; 3]],
     bounds: &Bounds,
     camera: Camera,
@@ -247,7 +254,7 @@ fn draw(
     };
     let mut tile = Tile::new(camera, framed, size, MARGIN, BACKGROUND);
     for (index, surface) in surfaces.iter().enumerate() {
-        tile.face(index, surface);
+        tile.face(index, surface, textures.get(surface.part));
     }
     floor(&mut tile, bounds);
     if let Some(part) = labels {

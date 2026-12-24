@@ -22,3 +22,6 @@ Facts for later sessions that the code does not show.
 - This machine has no `Win32_PerfRawData_PerfProc_Process` WMI class; read the private working set with `K32GetProcessMemoryInfo` (`PROCESS_MEMORY_COUNTERS_EX2`).
 - To run a second window next to the user's (their `tauri dev`), give it its own `WEBVIEW2_USER_DATA_FOLDER`, or it joins the running WebView2 processes and ignores the debugging port.
 - Godot's editor import compresses meshes (positions are quantised, and normals bend badly when the GLB has no tangents or UVs); loading with `GLTFDocument` does not, so check vertex data on both.
+- Paint bakes anew on each call. The window caches each part's texture in `Document` and fetches the pixels apart from the part data; `ochre-core` is built with optimisation in dev builds because a brush drag bakes on every step.
+- Pictures, like all paint, live in part space, so a stretched part (non-uniform scale) stretches its stickers and tiles.
+- A painted change shows with a delay in a dev build (measured: preview about 180 ms, fetching the texture about 530 ms, brush and sticker alike); over CDP wait before reading the DOM or taking a screenshot.

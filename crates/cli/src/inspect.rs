@@ -1,6 +1,6 @@
 //! What a project contains, in a form meant for an AI to read.
 
-use ochre_core::{Bone, Clip, Error, Material, Part, Pose, Project, Surface};
+use ochre_core::{Bone, Clip, Error, Material, Part, Pose, Project, Stroke, Surface};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -8,9 +8,29 @@ pub struct Summary<'a> {
     /// In model space, like the bounds of each part. Absent when there are no faces.
     bounds: Option<Bounds>,
     materials: &'a [Material],
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pictures: Vec<PictureSummary<'a>>,
     parts: Vec<PartSummary<'a>>,
     bones: Vec<Bone>,
     clips: &'a [Clip],
+}
+
+/// A picture without its pixels.
+#[derive(Serialize)]
+struct PictureSummary<'a> {
+    name: &'a str,
+    width: u32,
+    height: u32,
+}
+
+#[derive(Serialize)]
+struct StickerSummary<'a> {
+    sticker: &'a str,
+    picture: &'a str,
+    /// In the part's own axes.
+    position: [f32; 3],
+    width: f32,
+    rotation: f32,
 }
 
 #[derive(Serialize)]
@@ -26,11 +46,20 @@ struct PartSummary<'a> {
     scale: [f32; 3],
     /// The sharp angle of a smoothly shaded part; null when its faces are flat.
     smooth: Option<f32>,
+    /// How many times it has been painted on.
+    #[serde(skip_serializing_if = "is_zero")]
+    paint_strokes: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    stickers: Vec<StickerSummary<'a>>,
     bounds: Option<Bounds>,
     vertex_count: usize,
     face_count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     part_space: Option<Mesh<'a>>,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 #[derive(Serialize)]
@@ -97,6 +126,8 @@ pub fn inspect<'a>(
             rotation: part.transform.rotation,
             scale: part.transform.scale,
             smooth: part.smooth,
+            paint_strokes: part.paint.len(),
+            stickers: stickers(part),
             bounds: bounds(surfaces.iter().filter(|s| s.part == part.name)),
             vertex_count: part.vertices.len(),
             face_count: part.faces.len(),
@@ -106,10 +137,42 @@ pub fn inspect<'a>(
     Ok(Summary {
         bounds: bounds(surfaces.iter()),
         materials: &project.materials,
+        pictures: project
+            .pictures
+            .iter()
+            .map(|picture| PictureSummary {
+                name: &picture.name,
+                width: picture.image.width(),
+                height: picture.image.height(),
+            })
+            .collect(),
         parts,
         bones,
         clips: &project.clips,
     })
+}
+
+fn stickers(part: &Part) -> Vec<StickerSummary<'_>> {
+    part.paint
+        .iter()
+        .filter_map(|stroke| match stroke {
+            Stroke::Sticker {
+                name,
+                picture,
+                centre,
+                width,
+                rotation,
+                ..
+            } => Some(StickerSummary {
+                sticker: name,
+                picture,
+                position: tidy(*centre),
+                width: *width,
+                rotation: *rotation,
+            }),
+            _ => None,
+        })
+        .collect()
 }
 
 fn bounds<'a>(surfaces: impl Iterator<Item = &'a Surface<'a>>) -> Option<Bounds> {

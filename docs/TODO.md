@@ -120,16 +120,16 @@
 
 ## feat: painting
 
-- [ ] feat: paint on parts from commands
+- [x] feat: paint on parts from commands
   - Do: paint is stored as strokes in part space (fill part or faces, brush dabs and lines with colour, radius, softness), so it survives mesh edits; `ochre-core` bakes it into one texture per part with automatic UVs, no UV editor. Commands for painting and clearing, usable by MCP with face ids or 3D points. The CPU renderer and GLB export show the texture. Record the decision in docs/adr/.
   - Done when: painted colours appear at the right places in renders and in Godot, and undo removes one stroke or batch.
   - Check: `cargo test -p ochre-core --test paint`
 
-- [ ] feat: paint with a brush in the window
+- [x] feat: paint with a brush in the window
   - Do: a Paint tool with colour, brush size, softness, fill and erase. One drag is one undo step. The Three.js viewport shows the baked texture.
   - Done when: a face with eyes can be painted on a character with the mouse; verified in the running app.
 
-- [ ] feat: put imported pictures on parts
+- [x] feat: put imported pictures on parts
   - Do: import a PNG or JPEG and put it on a part without any UV editing: as a sticker placed on a spot (position, size, rotation) or as a repeating fill of a part or faces. It is another kind of paint stroke, so it survives mesh edits and undoes like one. The picture is stored inside the `.ochre` file, scaled down to a sensible limit. Command for CLI and MCP (file path), and in the window an "Add picture" button with dragging and resizing of the sticker. Renders and GLB export include it.
   - Done when: a sticker and a repeating fill show in renders, in Godot and in the running app.
   - Check: `cargo test -p ochre-core --test pictures`

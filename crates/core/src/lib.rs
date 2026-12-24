@@ -5,6 +5,8 @@ mod eval;
 mod loop_cut;
 mod mesh_ops;
 mod model;
+mod paint;
+mod picture;
 mod shapes;
 mod skeleton;
 mod skin;
@@ -16,6 +18,8 @@ pub use eval::{Pose, Surface};
 pub use loop_cut::{Axis, CutEdge};
 pub use mesh_ops::{Direction, Faces};
 pub use model::{Bone, BonePose, Clip, Easing, Face, Keyframe, Material, Part, Project, Transform};
+pub use paint::{Sticker, Stroke, Texture};
+pub use picture::{Picture, PictureImage};
 pub use skeleton::Preset;
 pub use skin::Weights;
 
