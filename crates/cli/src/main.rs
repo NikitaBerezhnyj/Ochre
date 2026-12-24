@@ -205,7 +205,10 @@ fn sheet(
 }
 
 fn frame_times(times: &[f32]) -> String {
-    let times: Vec<_> = times.iter().map(f32::to_string).collect();
+    let times: Vec<_> = times
+        .iter()
+        .map(|t| ((t * 1e3).round() / 1e3).to_string())
+        .collect();
     format!("frames at {} s", times.join(", "))
 }
 
