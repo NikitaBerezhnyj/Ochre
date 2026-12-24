@@ -180,7 +180,11 @@ fn the_example_character_arrives_walking() {
     for part in ["Arm_L", "Arm_R", "Leg_L", "Leg_R"] {
         let part = model.parts.iter().find(|p| p.name == part).unwrap();
         assert!(part.smooth.is_some(), "{} is not smooth", part.name);
-        assert!(model.bending_bones(part).len() > 1, "{} does not bend", part.name);
+        assert!(
+            model.bending_bones(part).len() > 1,
+            "{} does not bend",
+            part.name
+        );
     }
     // A painted part arrives with a textured material of its own.
     let materials: std::collections::BTreeMap<_, _> = model
