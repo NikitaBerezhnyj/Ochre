@@ -145,3 +145,25 @@ pub(crate) fn bend(
     part.bone = Some(bones[0].clone());
     Ok(())
 }
+
+impl Project {
+    /// The bones a part bends between, from the top of the chain down; none for a part
+    /// bound rigidly.
+    pub fn bending_bones(&self, part: &Part) -> Vec<&str> {
+        let depth = |name: &str| {
+            std::iter::successors(Some(name), |name| {
+                let bone = self.skeleton.iter().find(|b| b.name == *name);
+                bone.and_then(|b| b.parent.as_deref())
+            })
+            .count()
+        };
+        let mut bones: Vec<&str> = self
+            .skeleton
+            .iter()
+            .map(|b| b.name.as_str())
+            .filter(|&name| part.weights.iter().any(|w| w.contains_key(name)))
+            .collect();
+        bones.sort_by_key(|&name| depth(name));
+        bones
+    }
+}

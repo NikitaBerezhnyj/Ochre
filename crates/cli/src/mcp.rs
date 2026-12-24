@@ -246,7 +246,8 @@ first part.
 To animate a model, give it bones (add_skeleton fits a whole set to a height, move_bone adjusts \
 them) and bind each part to one with set_part_bone. A bone's head is its joint, in model space. \
 At rest every bone has the model's axes, so for a limb hanging down a negative X rotation swings \
-it forward. Render with bones to see the joints.
+it forward. Render with bones to see the joints. For one continuous arm or leg, cut rings around each joint (loop_cut) and use \
+bend_part, which makes it bend smoothly instead of turning with one bone.
 
 Then add a clip (add_clip) and pose it with set_keyframe; a keyframe lists only the bones it \
 poses. mirror_keyframe swaps left and right, which gives the second step of a walk. inspect lists \
