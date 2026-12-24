@@ -358,3 +358,15 @@ fn at_rest_nothing_moves() {
     };
     assert_eq!(project.surfaces(), unbound.surfaces());
 }
+
+#[test]
+fn a_bone_matrix_carries_a_part_to_where_the_pose_puts_it() {
+    let project = fleshed();
+    let pose = turned(&[("shoulder", [0.0, 0.0, 90.0]), ("elbow", [-90.0, 0.0, 0.0])]);
+    let elbow = project.skeleton.iter().position(|b| b.name == "elbow");
+    let m = project.posed_matrices(&pose)[elbow.unwrap()];
+    let p = middle(&project, &Pose::new(), "lower");
+    let carried =
+        std::array::from_fn(|a| m[a] * p[0] + m[4 + a] * p[1] + m[8 + a] * p[2] + m[12 + a]);
+    close(carried, middle(&project, &pose, "lower"));
+}
