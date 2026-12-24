@@ -274,7 +274,7 @@
     display: grid;
     flex: none;
     place-items: center;
-    width: 20px;
+    width: 16px;
     border-radius: 10px 0 0 10px;
     color: var(--muted);
     cursor: ew-resize;
@@ -289,7 +289,7 @@
 
   .axis input {
     min-width: 0;
-    padding: 0 4px 0 2px;
+    padding: 0 1px;
     background: transparent;
     appearance: textfield;
   }
