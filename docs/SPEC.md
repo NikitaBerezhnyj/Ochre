@@ -38,10 +38,10 @@ Sculpting, UV editing, node materials, manual weight painting, IK, physics, film
 - Rust core, Tauri 2 window, SvelteKit UI, Three.js viewport. Same stack as Alizarin.
 - AI images come from a small CPU rasteriser, so they need no window or GPU (docs/adr/0002).
 - MCP with the official `rmcp` crate, shipped inside the app bundle: nothing to install into the editor.
-- Live link: the app listens on 127.0.0.1, random port, with a token in a discovery file under `%LOCALAPPDATA%\Ochre`.
+- Live link: the app listens on 127.0.0.1, random port, with a token in a discovery file under `%LOCALAPPDATA%\Ochre` on Windows and `$XDG_DATA_HOME/Ochre` or `~/.local/share/Ochre` on Linux.
 - Snapshot undo and direct mesh editing, no parametric history.
 - Clips are sampled at 30 fps on export, which covers easing.
 - Licence GPL-3.0-or-later.
 
 ## Environment
-Windows 11. Godot 4.7.2 at `C:\Program Files\Godot\Godot_v4.7.2-stable_win64_console.exe` (override with the `GODOT` variable). Unity 6000.6.0f1 under `C:\Program Files\Unity\Hub\Editor\`.
+Windows 11 for development; releases are built for Windows and Linux (deb, rpm, AppImage). There is no macOS build: a Tauri app cannot be built for macOS from Linux. Godot 4.7.2 at `C:\Program Files\Godot\Godot_v4.7.2-stable_win64_console.exe` (override with the `GODOT` variable). Unity 6000.6.0f1 under `C:\Program Files\Unity\Hub\Editor\`.

@@ -3,7 +3,7 @@
 <!-- impeccable:product-schema 1 -->
 
 ## Platform
-web (a Tauri desktop window, Windows first)
+web (a Tauri desktop window, Windows and Linux)
 
 ## Users
 A hobbyist who makes games, knows nothing about 3D, and gave up on Blender because nothing in it could be done by hand. An AI client such as Claude Code edits the same project from outside the window.
