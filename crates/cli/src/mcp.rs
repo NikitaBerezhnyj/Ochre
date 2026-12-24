@@ -53,6 +53,11 @@ struct OpenArgs {
 struct InspectArgs {
     /// Also list the vertices and faces of this part, in the part's own axes.
     part: Option<String>,
+    /// Give bounds and bone heads as they are in this clip instead of at rest, for
+    /// instance to check that a foot stands on the floor at Y = 0.
+    clip: Option<String>,
+    /// Seconds into `clip`, 0 if left out.
+    time: Option<f32>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -125,11 +130,15 @@ impl Server {
     )]
     fn inspect(
         &self,
-        Parameters(InspectArgs { part }): Parameters<InspectArgs>,
+        Parameters(InspectArgs { part, clip, time }): Parameters<InspectArgs>,
     ) -> Result<String, String> {
+        if clip.is_none() && time.is_some() {
+            return Err("a time means a moment of a clip; name the clip too".to_owned());
+        }
+        let at = clip.as_deref().map(|clip| (clip, time.unwrap_or(0.0)));
         let file = self.file();
         let project = crate::load(opened(&file)?).map_err(text)?;
-        let summary = inspect(&project, part.as_deref()).map_err(text)?;
+        let summary = inspect(&project, part.as_deref(), at).map_err(text)?;
         Ok(summary.to_json())
     }
 
@@ -241,7 +250,7 @@ it forward. Render with bones to see the joints.
 
 Then add a clip (add_clip) and pose it with set_keyframe; a keyframe lists only the bones it \
 poses. mirror_keyframe swaps left and right, which gives the second step of a walk. inspect lists \
-the keyframes. Look at the movement with render_clip. export writes the finished model for a game."
+the keyframes. Look at the movement with render_clip, and check heights with inspect at a clip and time. export writes the finished model for a game."
 )]
 impl ServerHandler for Server {}
 

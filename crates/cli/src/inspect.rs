@@ -1,6 +1,6 @@
 //! What a project contains, in a form meant for an AI to read.
 
-use ochre_core::{Bone, Clip, Error, Material, Part, Project, Surface};
+use ochre_core::{Bone, Clip, Error, Material, Part, Pose, Project, Surface};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -9,7 +9,7 @@ pub struct Summary<'a> {
     bounds: Option<Bounds>,
     materials: &'a [Material],
     parts: Vec<PartSummary<'a>>,
-    bones: &'a [Bone],
+    bones: Vec<Bone>,
     clips: &'a [Clip],
 }
 
@@ -56,12 +56,30 @@ impl Summary<'_> {
     }
 }
 
-/// `detail` names the part whose mesh is listed too.
-pub fn inspect<'a>(project: &'a Project, detail: Option<&str>) -> Result<Summary<'a>, Error> {
+/// `detail` names the part whose mesh is listed too. With a clip and a time, bounds and
+/// bone heads are those of that moment instead of the rest pose.
+pub fn inspect<'a>(
+    project: &'a Project,
+    detail: Option<&str>,
+    at: Option<(&str, f32)>,
+) -> Result<Summary<'a>, Error> {
     if let Some(name) = detail {
         project.part(name)?;
     }
-    let surfaces = project.surfaces();
+    let pose = match at {
+        Some((clip, time)) => project.clip(clip)?.pose_at(time),
+        None => Pose::new(),
+    };
+    let surfaces = project.posed_surfaces(&pose);
+    let bones = project
+        .skeleton
+        .iter()
+        .zip(project.posed_heads(&pose))
+        .map(|(bone, head)| Bone {
+            head: tidy(head),
+            ..bone.clone()
+        })
+        .collect();
     let parts = project
         .parts
         .iter()
@@ -82,7 +100,7 @@ pub fn inspect<'a>(project: &'a Project, detail: Option<&str>) -> Result<Summary
         bounds: bounds(surfaces.iter()),
         materials: &project.materials,
         parts,
-        bones: &project.skeleton,
+        bones,
         clips: &project.clips,
     })
 }

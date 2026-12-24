@@ -106,7 +106,7 @@ fn run(action: Action) -> Result<String, Error> {
             Ok(format!("created {}", file.display()))
         }
         Action::Inspect { file, part } => {
-            inspect::inspect(&load(&file)?, part.as_deref()).map(|summary| summary.to_json())
+            inspect::inspect(&load(&file)?, part.as_deref(), None).map(|summary| summary.to_json())
         }
         Action::Apply { file, json } => {
             let (count, live) = apply(&file, parse(&read(json)?)?)?;
