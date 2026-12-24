@@ -31,7 +31,7 @@ While the window has that file open, changes from the AI or the CLI appear there
 
 ## Memory
 
-Release build 0.1.0 on Windows 11 with a 1.8 m humanoid character (19 parts, one walk clip). The window is `ochre-app.exe` and the six WebView2 processes it starts.
+Release build 0.1.0 on Windows 11 with a 1.8 m humanoid character (17 parts, one walk clip). The window is `ochre-app.exe` and the six WebView2 processes it starts.
 
 | State | Private memory |
 | --- | --- |

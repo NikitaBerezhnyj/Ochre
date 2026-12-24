@@ -84,7 +84,7 @@
   - Done when: a command applied through the link changes the served project and can be undone; verified live in the app.
   - Check: `cargo test -p ochre-link --test link`
 
-- [ ] chore: bundle the MCP server and measure memory
+- [x] chore: bundle the MCP server and measure memory
   - Do: ship `ochre.exe` in the app bundle (Tauri sidecar), build the release installer, update `README.md` with install and MCP setup steps. Run the release app with a sample character, record the memory of all its processes in docs/PROGRESS.md and `README.md`, and remove obvious waste if it is far above a few hundred MB.
   - Done when: the installed app and its `ochre.exe mcp` work, and the numbers are recorded.
 
