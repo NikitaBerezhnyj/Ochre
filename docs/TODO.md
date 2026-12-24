@@ -120,7 +120,7 @@
 
 ## feat: painting
 
-- [ ] feat: paint on parts from commands
+- [x] feat: paint on parts from commands
   - Do: paint is stored as strokes in part space (fill part or faces, brush dabs and lines with colour, radius, softness), so it survives mesh edits; `ochre-core` bakes it into one texture per part with automatic UVs, no UV editor. Commands for painting and clearing, usable by MCP with face ids or 3D points. The CPU renderer and GLB export show the texture. Record the decision in docs/adr/.
   - Done when: painted colours appear at the right places in renders and in Godot, and undo removes one stroke or batch.
   - Check: `cargo test -p ochre-core --test paint`

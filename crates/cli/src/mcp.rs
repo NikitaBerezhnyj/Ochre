@@ -246,7 +246,8 @@ first part.
 For details such as eyes, a mouth or stripes, paint on a part instead of adding geometry: \
 paint_fill colours faces and paint_brush dabs or draws lines at points on the surface, both over \
 the material colour. Brush points are in the part's own axes, so take them from the face centres \
-and vertices that inspect lists. Check the result with render.
+and vertices that inspect lists. Shape a part before painting it, since brush paint stays where \
+it was put when the surface moves. Check the result with render.
 
 To animate a model, give it bones (add_skeleton fits a whole set to a height, move_bone adjusts \
 them) and bind each part to one with set_part_bone. A bone's head is its joint, in model space. \
