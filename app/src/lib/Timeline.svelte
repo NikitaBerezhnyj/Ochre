@@ -215,7 +215,7 @@
   <p>
     {bones
       ? "A clip is one movement, such as a wave or a walk. Press New clip to start."
-      : "Add a skeleton on the left to start animating."}
+      : "Add a skeleton on the right to start animating."}
   </p>
 {/if}
 

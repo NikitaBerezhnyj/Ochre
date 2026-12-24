@@ -3,6 +3,22 @@
   import { listen } from "@tauri-apps/api/event";
   import { open, save } from "@tauri-apps/plugin-dialog";
   import { onMount, untrack } from "svelte";
+  import ArrowUpFromLine from "@lucide/svelte/icons/arrow-up-from-line";
+  import Clapperboard from "@lucide/svelte/icons/clapperboard";
+  import Download from "@lucide/svelte/icons/download";
+  import FilePlus from "@lucide/svelte/icons/file-plus";
+  import FolderOpen from "@lucide/svelte/icons/folder-open";
+  import Move from "@lucide/svelte/icons/move";
+  import Paintbrush from "@lucide/svelte/icons/paintbrush";
+  import Plus from "@lucide/svelte/icons/plus";
+  import Redo2 from "@lucide/svelte/icons/redo-2";
+  import Rotate3d from "@lucide/svelte/icons/rotate-3d";
+  import Save from "@lucide/svelte/icons/save";
+  import Scaling from "@lucide/svelte/icons/scaling";
+  import Scissors from "@lucide/svelte/icons/scissors";
+  import Shapes from "@lucide/svelte/icons/shapes";
+  import Undo2 from "@lucide/svelte/icons/undo-2";
+  import AddShapes from "../lib/AddShapes.svelte";
   import { clamp, keyAt, keyCommand, latest, newClip, sameTime, snap, STEP, turnCommands } from "../lib/animation";
   import Bones from "../lib/Bones.svelte";
   import type { Brush } from "../lib/brush";
@@ -10,7 +26,7 @@
   import Inspector from "../lib/Inspector.svelte";
   import { loadPaint } from "../lib/paint";
   import PaintPanel from "../lib/PaintPanel.svelte";
-  import { addShape, duplicatePart, freeName, shapes } from "../lib/parts";
+  import { addShape, duplicatePart, freeName, type shapes } from "../lib/parts";
   import { sizeSticker, type Chosen } from "../lib/sticker";
   import Timeline from "../lib/Timeline.svelte";
   import { createViewport, type Tool } from "../lib/viewport";
@@ -60,6 +76,7 @@
   let notice = $state<{ text: string; failed: boolean } | null>(null);
   let busy = false;
   let stage: HTMLElement;
+  let shapeMenu = $state<HTMLElement>();
   let viewport = $state.raw<ReturnType<typeof createViewport>>();
 
   const part = $derived(current.parts.find((p) => p.name === selected));
@@ -77,17 +94,17 @@
   });
   const drawable = $derived(current.parts.some((p) => p.positions.length > 0));
   const title = $derived(current.path ? fileName(current.path) : "Untitled");
-  const tools: { tool: Tool; label: string; tip: string; hint: string }[] = [
-    { tool: "move", label: "Move", tip: "Move the selected part (1)", hint: "Drag an arrow to move it." },
-    { tool: "turn", label: "Turn", tip: "Turn the selected part (2)", hint: "Drag a ring to turn it." },
-    { tool: "size", label: "Size", tip: "Stretch or shrink the selected part (3)", hint: "Drag a handle to resize it; the middle one keeps its proportions." },
-    { tool: "pull", label: "Pull out", tip: "Pull faces out, or push them in (extrude) (4)", hint: "" },
-    { tool: "cut", label: "Cut", tip: "Add a ring of edges around a part (loop cut) (5)", hint: "" },
-    { tool: "paint", label: "Paint", tip: "Paint on the parts (6)", hint: "" },
+  const tools: { tool: Tool; label: string; tip: string; hint: string; icon: typeof Move; group?: boolean }[] = [
+    { tool: "move", label: "Move", icon: Move, group: true, tip: "Move the selected part (1)", hint: "Drag an arrow to move it." },
+    { tool: "turn", label: "Turn", icon: Rotate3d, tip: "Turn the selected part (2)", hint: "Drag a ring to turn it." },
+    { tool: "size", label: "Size", icon: Scaling, tip: "Stretch or shrink the selected part (3)", hint: "Drag a handle to resize it; the middle one keeps its proportions." },
+    { tool: "pull", label: "Pull out", icon: ArrowUpFromLine, group: true, tip: "Pull faces out, or push them in (extrude) (4)", hint: "" },
+    { tool: "cut", label: "Cut", icon: Scissors, tip: "Add a ring of edges around a part (loop cut) (5)", hint: "" },
+    { tool: "paint", label: "Paint", icon: Paintbrush, group: true, tip: "Paint on the parts (6)", hint: "" },
   ];
   const posingHint = $derived(
     !current.bones.length
-      ? "Add a skeleton on the left."
+      ? "Add a skeleton on the right."
       : !clip
         ? "Press New clip below, then turn the bones."
         : playing
@@ -109,7 +126,7 @@
     animating
       ? posingHint
       : !current.parts.length
-      ? "Add a shape on the left, or open a project with Ctrl+O."
+      ? "Add a shape, or open a project with Ctrl+O."
       : tool === "paint" && brush.mode === "picture"
         ? pictureHint
         : tool === "paint"
@@ -477,6 +494,7 @@
   }
 
   function add(shape: (typeof shapes)[number]) {
+    shapeMenu?.hidePopover();
     const made = addShape(current, shape, part);
     change(made.commands, () => choose(made.name));
   }
@@ -524,6 +542,8 @@
     }
     if (animating && event.code === "KeyD") return void event.preventDefault();
     if (event.code === "Escape") {
+      // The open menu closes itself; the selection stays.
+      if (document.querySelector(":popover-open")) return;
       if (marked) chosen = null;
       else if (faces.length) faces = [];
       else choose(null);
@@ -553,6 +573,8 @@
     action();
   }
 
+  const icon = { size: 18, strokeWidth: 1.75, "aria-hidden": true } as const;
+
   function css(color: [number, number, number]) {
     return `rgb(${color.map((c) => Math.round(c * 255)).join(" ")})`;
   }
@@ -562,129 +584,152 @@
 
 <div class={["app", { animating }]}>
   <header class="card">
-    <button title="Start an empty project (Ctrl+N)" onclick={newProject}>New</button>
-    <button title="Open a project (Ctrl+O)" onclick={openProject}>Open</button>
-    <button title="Save the project (Ctrl+S, or Ctrl+Shift+S to choose another file)" onclick={() => saveProject()}>
-      Save
-    </button>
-    <button title="Make a GLB or FBX file for a game engine" disabled={!drawable} onclick={exportModel}>Export</button>
-    <span class="gap"></span>
+    <div class="file">
+      <button title="Start an empty project (Ctrl+N)" onclick={newProject}><FilePlus {...icon} />New</button>
+      <button title="Open a project (Ctrl+O)" onclick={openProject}><FolderOpen {...icon} />Open</button>
+      <button title="Save the project (Ctrl+S, or Ctrl+Shift+S to choose another file)" onclick={() => saveProject()}>
+        <Save {...icon} />Save
+      </button>
+      <h1 title={current.path ?? "Not saved to a file yet"}>
+        {title}{#if current.unsaved}<span class="unsaved">, unsaved changes</span>{/if}
+      </h1>
+    </div>
     <div class="modes" role="group" aria-label="Mode">
-      <button title="Shape and colour the parts" aria-pressed={!animating} onclick={() => setMode(false)}>Model</button>
+      <button title="Shape and colour the parts" aria-pressed={!animating} onclick={() => setMode(false)}>
+        <Shapes {...icon} />Model
+      </button>
       <button title="Pose the bones and make them move" aria-pressed={animating} onclick={() => setMode(true)}>
-        Animate
+        <Clapperboard {...icon} />Animate
       </button>
     </div>
-    <span class="gap"></span>
-    <button title="Take back the last change (Ctrl+Z)" disabled={!current.canUndo} onclick={() => step("undo")}>
-      Undo
-    </button>
-    <button title="Bring the change back (Ctrl+Y)" disabled={!current.canRedo} onclick={() => step("redo")}>
-      Redo
-    </button>
-    <h1 title={current.path ?? "Not saved to a file yet"}>
-      {title}{#if current.unsaved}<span class="unsaved">, unsaved changes</span>{/if}
-    </h1>
-  </header>
-
-  <nav class="card" aria-label={animating ? "Bones" : "Parts"}>
-    {#if animating}
-      <Bones bones={current.bones} selected={boneName} {height} choose={(name) => (boneName = name)} {change} />
-    {:else}
-    <h2>Add</h2>
-    <div class="shapes">
-      {#each shapes as shape (shape.command)}
-        <button title={shape.tip} onclick={() => add(shape)}>{shape.label}</button>
-      {/each}
+    <div class="history">
+      <button
+        title="Take back the last change (Ctrl+Z)"
+        aria-label="Undo"
+        disabled={!current.canUndo}
+        onclick={() => step("undo")}
+      >
+        <Undo2 {...icon} />
+      </button>
+      <button
+        title="Bring the change back (Ctrl+Y)"
+        aria-label="Redo"
+        disabled={!current.canRedo}
+        onclick={() => step("redo")}
+      >
+        <Redo2 {...icon} />
+      </button>
+      <button class="export" title="Make a GLB or FBX file for a game engine" disabled={!drawable} onclick={exportModel}>
+        <Download {...icon} />Export
+      </button>
     </div>
-    <h2>Parts</h2>
-    {#if current.parts.length}
-      <ul>
-        {#each current.parts as p (p.name)}
-          <li>
-            <button
-              class="part"
-              aria-pressed={p.name === selected}
-              title="Select {p.name}"
-              onclick={() => choose(p.name)}
-            >
-              <span class="swatch" style:background={css(p.color)}></span>
-              <span class="name">{p.name}</span>
-            </button>
-          </li>
-        {/each}
-      </ul>
-    {:else}
-      <p>No parts yet.</p>
-    {/if}
-    {/if}
-  </nav>
+  </header>
 
   <main class="card" bind:this={stage}>
     {#if !animating}
-      <div class="tools" role="toolbar" aria-label="Tools">
+      <div class="tools" role="toolbar" aria-label="Tools" aria-orientation="vertical">
+        <button class="add" title="Add a shape" popovertarget="add-shape"><Plus {...icon} />Add</button>
         {#each tools as t (t.tool)}
-          <button title={t.tip} aria-pressed={tool === t.tool} onclick={() => pickTool(t.tool)}>{t.label}</button>
+          <button class={{ group: t.group }} title={t.tip} aria-pressed={tool === t.tool} onclick={() => pickTool(t.tool)}>
+            <t.icon {...icon} />{t.label}
+          </button>
         {/each}
+      </div>
+      <div id="add-shape" class="card menu" popover bind:this={shapeMenu}>
+        <AddShapes {add} />
       </div>
     {/if}
     {#if !current.parts.length}
-      <p class="empty">Add a shape, or ask your AI to make one</p>
+      <div class="empty">
+        <p>Add a shape, or ask your AI to make one</p>
+        {#if !animating}
+          <AddShapes {add} />
+        {/if}
+      </div>
     {/if}
   </main>
 
-  <aside class="card" aria-label="Selection">
-    {#if animating}
-      {#if bone}
-        <h2>{bone.name}</h2>
-        <p class="turns">
-          {#each ["X", "Y", "Z"] as axis, i}
-            <span>Turn {axis}: {+rotation[i].toFixed(1)}°</span>
-          {/each}
-        </p>
-        <p>{attached.length ? `Moves ${attached.join(", ")}.` : "No part is attached. Attach one in Model."}</p>
-        <button
-          class="straighten"
-          title="Put this bone back to rest at the playhead"
-          disabled={!clip || playing || rotation.every((angle) => !angle)}
-          onclick={straighten}
-        >
-          Straighten
-        </button>
+  <div class="side">
+    <nav class="card" aria-label={animating ? "Bones" : "Parts"}>
+      {#if animating}
+        <Bones bones={current.bones} selected={boneName} {height} choose={(name) => (boneName = name)} {change} />
       {:else}
-        <p>Select a bone to see how far it is turned.</p>
+        <h2>Parts</h2>
+        {#if current.parts.length}
+          <ul>
+            {#each current.parts as p (p.name)}
+              <li>
+                <button
+                  class="part"
+                  aria-pressed={p.name === selected}
+                  title="Select {p.name}"
+                  onclick={() => choose(p.name)}
+                >
+                  <span class="swatch" style:background={css(p.color)}></span>
+                  <span class="name">{p.name}</span>
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p>No parts yet.</p>
+        {/if}
       {/if}
-    {:else if tool === "paint"}
-      <PaintPanel
-        bind:brush
-        bind:chosen
-        {part}
-        pictures={current.pictures}
-        sticker={stickerPart && sticker ? { part: stickerPart.name, sticker } : null}
-        {change}
-        {preview}
-        {commit}
-        {addPicture}
-        {removeSticker}
-      />
-    {:else if part}
-      <Inspector
-        bind:this={inspector}
-        bind:dragging={inspectorDragging}
-        document={current}
-        {part}
-        shown={previewed?.find((p) => p.name === selected) ?? part}
-        {change}
-        {preview}
-        {commit}
-        {renamed}
-        {duplicate}
-        {remove}
-      />
-    {:else}
-      <p>Select a part to change its name, transform, colour and bone.</p>
-    {/if}
-  </aside>
+    </nav>
+
+    <aside class="card" aria-label="Selection">
+      {#if animating}
+        {#if bone}
+          <h2>{bone.name}</h2>
+          <p class="turns">
+            {#each ["X", "Y", "Z"] as axis, i}
+              <span>Turn {axis}: {+rotation[i].toFixed(1)}°</span>
+            {/each}
+          </p>
+          <p>{attached.length ? `Moves ${attached.join(", ")}.` : "No part is attached. Attach one in Model."}</p>
+          <button
+            class="straighten"
+            title="Put this bone back to rest at the playhead"
+            disabled={!clip || playing || rotation.every((angle) => !angle)}
+            onclick={straighten}
+          >
+            Straighten
+          </button>
+        {:else}
+          <p>Select a bone to see how far it is turned.</p>
+        {/if}
+      {:else if tool === "paint"}
+        <PaintPanel
+          bind:brush
+          bind:chosen
+          {part}
+          pictures={current.pictures}
+          sticker={stickerPart && sticker ? { part: stickerPart.name, sticker } : null}
+          {change}
+          {preview}
+          {commit}
+          {addPicture}
+          {removeSticker}
+        />
+      {:else if part}
+        <Inspector
+          bind:this={inspector}
+          bind:dragging={inspectorDragging}
+          document={current}
+          {part}
+          shown={previewed?.find((p) => p.name === selected) ?? part}
+          {change}
+          {preview}
+          {commit}
+          {renamed}
+          {duplicate}
+          {remove}
+        />
+      {:else}
+        <p>Select a part to change its name, transform, colour and bone.</p>
+      {/if}
+    </aside>
+  </div>
 
   {#if animating}
     <section class="card timeline" aria-label="Timeline">
@@ -744,7 +789,7 @@
 
   .app {
     display: grid;
-    grid-template-columns: 232px minmax(0, 1fr) 256px;
+    grid-template-columns: minmax(0, 1fr) 280px;
     grid-template-rows: auto minmax(0, 1fr) auto;
     gap: 8px;
     height: 100vh;
@@ -769,9 +814,30 @@
     padding: 8px;
   }
 
-  .modes {
+  .modes,
+  .file,
+  .history {
     display: flex;
+    align-items: center;
     gap: 4px;
+    min-width: 0;
+  }
+
+  .history {
+    justify-content: flex-end;
+  }
+
+  .export {
+    margin-left: 12px;
+  }
+
+  header button,
+  .add,
+  .tools button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
   }
 
   .turns {
@@ -803,18 +869,15 @@
 
   header {
     grid-column: 1 / -1;
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     align-items: center;
-    gap: 4px;
+    gap: 12px;
     padding: 6px;
   }
 
-  .gap {
-    width: 16px;
-  }
-
   h1 {
-    margin: 0 10px 0 auto;
+    margin: 0 10px;
     overflow: hidden;
     font-size: 13px;
     font-weight: 600;
@@ -858,6 +921,7 @@
 
   nav,
   aside {
+    scrollbar-width: thin;
     overflow-y: auto;
     padding: 12px 8px;
   }
@@ -879,11 +943,33 @@
     margin-bottom: 10px;
   }
 
-  .shapes {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 4px;
-    margin: 0 8px 16px;
+  .side {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+  }
+
+  nav {
+    flex: 0 1 auto;
+    max-height: 32%;
+  }
+
+  aside {
+    flex: 1;
+    min-height: 0;
+  }
+
+  /* A bone has little to say, so the bone list gets the room. */
+  .animating nav {
+    flex: 1;
+    max-height: none;
+    min-height: 0;
+  }
+
+  .animating aside {
+    flex: none;
+    max-height: 45%;
   }
 
   ul {
@@ -910,7 +996,45 @@
     left: 8px;
     z-index: 1;
     display: flex;
-    gap: 4px;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px;
+    border-radius: 14px;
+    background: var(--surface);
+  }
+
+  .tools button {
+    flex-direction: column;
+    gap: 3px;
+    width: 58px;
+    height: 50px;
+    padding: 0;
+    background: transparent;
+    font-size: 11px;
+  }
+
+  .tools button:hover {
+    background: var(--high);
+  }
+
+  .tools .add {
+    anchor-name: --add;
+    background: var(--raised);
+  }
+
+  .tools .group {
+    margin-top: 10px;
+  }
+
+  .menu {
+    position: fixed;
+    position-anchor: --add;
+    inset: anchor(top) auto auto anchor(right);
+    margin: -6px 0 0 14px;
+    padding: 8px;
+    border: 1px solid var(--high);
+    color: var(--text);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.5);
   }
 
   .modes button[aria-pressed="true"],
@@ -951,13 +1075,25 @@
 
   .empty {
     position: absolute;
-    inset: 45% 24px auto;
+    inset: 38% 24px auto;
     z-index: 1;
-    margin: 0;
+    display: grid;
+    justify-items: center;
+    gap: 12px;
     color: var(--muted);
     font-size: 15px;
     text-align: center;
     pointer-events: none;
+  }
+
+  .empty p {
+    margin: 0;
+  }
+
+  .empty :global(button) {
+    color: var(--text);
+    font-size: 13px;
+    pointer-events: auto;
   }
 
   footer {
