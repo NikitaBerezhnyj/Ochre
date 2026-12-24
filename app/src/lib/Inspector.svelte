@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Copy from "@lucide/svelte/icons/copy";
+  import Trash from "@lucide/svelte/icons/trash";
   import type { Command, Document, Part, Vector } from "./document";
   import { freeName } from "./parts";
 
@@ -159,10 +161,14 @@
   }
 </script>
 
-<h2>Part</h2>
-<div class="actions">
-  <button title="Make a copy beside this part (Ctrl+D)" onclick={duplicate}>Duplicate</button>
-  <button title="Remove this part (Delete)" onclick={remove}>Delete</button>
+<div class="head">
+  <h2>Part</h2>
+  <button title="Make a copy beside this part (Ctrl+D)" aria-label="Duplicate" onclick={duplicate}>
+    <Copy size={16} strokeWidth={1.75} aria-hidden="true" />
+  </button>
+  <button title="Remove this part (Delete)" aria-label="Delete" onclick={remove}>
+    <Trash size={16} strokeWidth={1.75} aria-hidden="true" />
+  </button>
 </div>
 
 <div class="fields">
@@ -305,21 +311,29 @@
 </div>
 
 <style>
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin: 0 8px;
+  }
+
   h2 {
-    margin: 0 8px 8px;
+    margin: 0 auto 0 0;
     font-size: 15px;
     font-weight: 600;
   }
 
-  .actions,
+  .head button {
+    display: grid;
+    place-items: center;
+    padding: 0;
+  }
+
   .pair {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 4px;
-  }
-
-  .actions {
-    margin: 0 8px 16px;
   }
 
   .pair button[aria-pressed="true"],

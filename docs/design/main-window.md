@@ -9,12 +9,13 @@ A calm workbench: the model is the largest thing on screen. Modern and rounded, 
 - Segoe UI Variable 13 px, tabular figures. Cards with 14 px radius and 8 px gaps; buttons and fields 10 to 14 px radius. Targets at least 34 px.
 
 ## Layout (1440x900)
-- Top bar: Open, Save, Export, Undo, Redo, and a Model / Animate switch.
-- Left: shapes to add, then the parts list (in Animate, the bone list).
-- Centre: the viewport with orbit, pan, zoom, floor grid and Move / Turn / Size / Pull out / Cut / Paint tools. Cut draws the borders of all faces, previews the loop under the pointer in the accent and cuts once per click. Paint drags on a part (one drag, one part, one undo step) and turns the view from beside the model; it draws the brush's rim on the surface and hides outlines and highlights.
-- Right: properties of the selection (name, transform, surface, colour, bone). Transform is Position, Rotation (degrees) and Scale, each with X, Y, Z fields: type a value, or drag the axis letter sideways. One edit or drag is one undo step, and the fields follow gizmo drags and outside changes. Surface has a Smooth toggle (ochre outline when on) and a Subdivide button. A part on a bone also has a Bend smoothly toggle; while it is on, "Bends down to" picks the last bone of the limb and "Curve length" how far around each joint it curves (empty: fitted to the bones).
+The window starts maximized. Icons are Lucide, 18 px, stroke 1.75.
+
+- Top bar: New, Open, Save and the file name on the left; the Model / Animate switch in the middle; Undo, Redo (icons only) and Export on the right.
+- Centre: the viewport with orbit, pan, zoom and floor grid. A vertical tool rail on its left edge: Add (opens the six shapes), then Move, Turn, Size / Pull out, Cut / Paint, each an icon over its name. Cut draws the borders of all faces, previews the loop under the pointer in the accent and cuts once per click. Paint drags on a part (one drag, one part, one undo step) and turns the view from beside the model; it draws the brush's rim on the surface and hides outlines and highlights. Animate has no rail.
+- Right column: the parts list in its own card (at most a third of the height; in Animate the bone list, which takes the room left over), and below it the properties of the selection (name, transform, surface, colour, bone). Duplicate and Delete are icons beside the Part heading. Transform is Position, Rotation (degrees) and Scale, each with X, Y, Z fields: type a value, or drag the axis letter sideways. One edit or drag is one undo step, and the fields follow gizmo drags and outside changes. Surface has a Smooth toggle (ochre outline when on) and a Subdivide button. A part on a bone also has a Bend smoothly toggle; while it is on, "Bends down to" picks the last bone of the limb and "Curve length" how far around each joint it curves (empty: fitted to the bones).
 - With the Paint tool the right panel is Paint instead: Brush / Fill / Erase / Picture, eight colours and a picker, Size in cm and Softness, and for the part painted last Fill whole part and Remove all paint.
 - Picture mode has Add picture, the list of imported pictures and Stick / Repeat. Stick places a sticker with a click; a chosen sticker has an ochre frame with corner handles (drag it to move, a corner to resize), Size and Turn sliders and Remove sticker (Delete). Repeat tiles the picture over the clicked faces, or the whole part, at Repeat size.
 - Bottom, Animate only: clip picker, play, loop, timeline with keyframes.
 - Status line with a one-sentence hint about what can be done now.
-- Empty project: the centre says "Add a shape, or ask your AI to make one".
+- Empty project: the centre says "Add a shape, or ask your AI to make one" with the six shapes under it.
