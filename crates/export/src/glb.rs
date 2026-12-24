@@ -182,6 +182,18 @@ fn push(node: &mut Value, key: &str, child: usize) {
     list.as_array_mut().expect("a list").push(child.into());
 }
 
+/// Any tangent will do, there being no textures, but without one Godot's import bends
+/// normals when it compresses the mesh.
+fn tangent([x, y, z]: [f32; 3]) -> [f32; 4] {
+    let [a, b, c] = if x.abs() < 0.9 {
+        [0.0, z, -y]
+    } else {
+        [-z, 0.0, x]
+    };
+    let length = (a * a + b * b + c * c).sqrt();
+    [a / length, b / length, c / length, 1.0]
+}
+
 /// From sRGB, which the project keeps, to the linear light glTF wants.
 fn linear(c: f32) -> f32 {
     if c <= 0.04045 {
@@ -271,6 +283,7 @@ impl Buffer {
     fn primitive(&mut self, material: usize, faces: &[(usize, Option<u16>, &Surface)]) -> Value {
         let mut positions = Vec::new();
         let mut normals = Vec::new();
+        let mut tangents = Vec::new();
         let mut joints = Vec::new();
         let mut indices = Vec::new();
         for &(_, joint, surface) in faces {
@@ -278,6 +291,7 @@ impl Buffer {
             for (point, normal) in surface.points.iter().zip(&surface.normals) {
                 positions.extend(point);
                 normals.extend(normal);
+                tangents.extend(tangent(*normal));
                 joints.extend(joint.map(|j| [j, 0, 0, 0]));
             }
             let corners = surface.triangles.iter().flatten();
@@ -287,6 +301,7 @@ impl Buffer {
         let mut attributes = json!({
             "POSITION": self.floats("VEC3", 3, &positions, true),
             "NORMAL": self.floats("VEC3", 3, &normals, false),
+            "TANGENT": self.floats("VEC4", 4, &tangents, false),
         });
         if !joints.is_empty() {
             let data = joints.iter().flatten().flat_map(|j| j.to_le_bytes());
