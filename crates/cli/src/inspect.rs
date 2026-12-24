@@ -21,6 +21,8 @@ struct PartSummary<'a> {
     position: [f32; 3],
     rotation: [f32; 3],
     scale: [f32; 3],
+    /// The sharp angle of a smoothly shaded part; null when its faces are flat.
+    smooth: Option<f32>,
     bounds: Option<Bounds>,
     vertex_count: usize,
     face_count: usize,
@@ -90,6 +92,7 @@ pub fn inspect<'a>(
             position: part.transform.position,
             rotation: part.transform.rotation,
             scale: part.transform.scale,
+            smooth: part.smooth,
             bounds: bounds(surfaces.iter().filter(|s| s.part == part.name)),
             vertex_count: part.vertices.len(),
             face_count: part.faces.len(),

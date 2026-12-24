@@ -5,7 +5,7 @@
   import { onMount, untrack } from "svelte";
   import { clamp, keyAt, keyCommand, latest, newClip, sameTime, snap, STEP, turnCommands } from "../lib/animation";
   import Bones from "../lib/Bones.svelte";
-  import type { Command, Document, Part, Pose, Posed, Vector } from "../lib/document";
+  import type { Command, Document, Loop, Part, Pose, Posed, Vector } from "../lib/document";
   import Inspector from "../lib/Inspector.svelte";
   import { addShape, duplicatePart, freeName, shapes } from "../lib/parts";
   import Timeline from "../lib/Timeline.svelte";
@@ -62,6 +62,7 @@
     { tool: "turn", label: "Turn", tip: "Turn the selected part (2)", hint: "Drag a ring to turn it." },
     { tool: "size", label: "Size", tip: "Stretch or shrink the selected part (3)", hint: "Drag a handle to resize it; the middle one keeps its proportions." },
     { tool: "pull", label: "Pull out", tip: "Pull faces out, or push them in (extrude) (4)", hint: "" },
+    { tool: "cut", label: "Cut", tip: "Add a ring of edges around a part (loop cut) (5)", hint: "" },
   ];
   const posingHint = $derived(
     !current.bones.length
@@ -79,7 +80,9 @@
       ? posingHint
       : !current.parts.length
       ? "Add a shape on the left, or open a project with Ctrl+O."
-      : tool === "pull"
+      : tool === "cut"
+        ? "Point near an edge to see the ring that crosses it, then click to cut there."
+        : tool === "pull"
         ? faces.length
           ? "Drag a highlighted face to pull it out or push it in. Shift-click adds more faces."
           : "Click a face of a part to choose it."
@@ -126,6 +129,8 @@
     const created = createViewport(stage, {
       pick: choose,
       pullAxis,
+      loopAt,
+      cut,
       preview,
       commit,
       pickBone: (name, hit) => {
@@ -167,6 +172,17 @@
     } catch (error) {
       notice = { text: String(error), failed: true };
       return null;
+    }
+  }
+
+  const loopAt = (part: string, face: number, point: Vector) => invoke<Loop>("loop_at", { part, face, point });
+
+  async function cut(name: string, face: number, point: Vector) {
+    try {
+      const { edge } = await loopAt(name, face, point);
+      await change([{ type: "loop_cut", name, edge }], () => choose(name));
+    } catch (error) {
+      notice = { text: String(error), failed: true };
     }
   }
 
@@ -445,7 +461,7 @@
     }
     // With faces chosen, Delete would be expected to remove those, not the part.
     if (event.code === "Delete") return void (faces.length || remove());
-    const picked = tools[["Digit1", "Digit2", "Digit3", "Digit4"].indexOf(event.code)];
+    const picked = tools[["Digit1", "Digit2", "Digit3", "Digit4", "Digit5"].indexOf(event.code)];
     if (picked && !event.ctrlKey) return void pickTool(picked.tool);
     if (!event.ctrlKey || event.altKey) return;
     // `code` names the physical key, so these work in any keyboard language.

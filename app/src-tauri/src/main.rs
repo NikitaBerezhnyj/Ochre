@@ -5,7 +5,7 @@ mod document;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
-use document::{Document, PartView, Posed, View};
+use document::{Document, Loop, PartView, Posed, View};
 use ochre_core::{Command, Error};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 
@@ -70,6 +70,13 @@ fn pull_axis(document: Open, part: String, faces: Vec<u32>, face: u32) -> Result
 }
 
 #[tauri::command]
+fn loop_at(document: Open, part: String, face: u32, point: [f32; 3]) -> Result<Loop, String> {
+    lock(&document)
+        .loop_at(&part, face, point)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn undo(document: Open) -> View {
     let mut document = lock(&document);
     document.undo();
@@ -124,6 +131,7 @@ fn main() {
             preview,
             pose,
             pull_axis,
+            loop_at,
             undo,
             redo
         ])

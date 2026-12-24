@@ -2,13 +2,15 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::clips;
+use crate::loop_cut;
 use crate::mesh_ops;
 use crate::model::unknown;
 use crate::shapes::{self, Mesh};
 use crate::skeleton;
+use crate::subdivide;
 use crate::{
-    Bone, Clip, Easing, Error, Face, Faces, Keyframe, Material, Part, Pose, Preset, Project,
-    Transform,
+    Bone, Clip, CutEdge, Easing, Error, Face, Faces, Keyframe, Material, Part, Pose, Preset,
+    Project, Transform,
 };
 
 /// One change to a project. Materials, parts, bones and clips are referred to by name.
@@ -139,6 +141,14 @@ pub enum Command {
     },
     /// Paints a part with another material.
     SetPartMaterial { name: String, material: String },
+    /// Shades a part as a rounded surface or as flat faces; its shape does not change.
+    /// Edges where two faces meet at more than `sharp_angle` degrees stay sharp; left
+    /// out, the angle stays as it was, or is 60.
+    SetPartSmooth {
+        name: String,
+        smooth: bool,
+        sharp_angle: Option<f32>,
+    },
     /// Binds a part rigidly to a bone so that it moves with it; leave out `bone` to
     /// unbind. The part stays where it is.
     SetPartBone { name: String, bone: Option<String> },
@@ -189,6 +199,27 @@ pub enum Command {
     /// Cuts every edge of a closed convex part with one flat strip, `amount` from the
     /// edge on both sides. The original faces shrink and keep their ids.
     BevelPart { name: String, amount: f32 },
+    /// Splits every face of a part into one quad per corner. By default the part is also
+    /// rounded off (Catmull-Clark): a box turns into a ball-like shape, open borders stay
+    /// curves and lone corners stay put. With `flat` the shape stays exactly as it is.
+    /// The first new face of each old one keeps its id, the others get new ids.
+    SubdividePart {
+        name: String,
+        #[serde(default)]
+        flat: bool,
+    },
+    /// Splits the ring of four-sided faces that starts at an edge: from that edge it
+    /// crosses each face to the opposite side until it comes round or meets a face
+    /// without four sides, which gains the new vertices on its border and is not split.
+    /// The `cuts` divide every crossed edge into equal pieces; `position` only picks the
+    /// edge, it is not where the cut lands. Old vertex indices do not change. The first
+    /// new face of each old one keeps its id, the others get new ids.
+    LoopCut {
+        name: String,
+        edge: CutEdge,
+        #[serde(default = "default_cuts")]
+        cuts: usize,
+    },
     /// A joint that turns the parts bound to it and the bones below it. `head` is where
     /// the joint is in model space; leave out `parent` for a root bone.
     AddBone {
@@ -256,8 +287,15 @@ pub enum Command {
     },
 }
 
+/// Softens a once subdivided box and keeps the rim of a cylinder.
+const SHARP_ANGLE: f32 = 60.0;
+
 fn default_scale() -> [f32; 3] {
     [1.0; 3]
+}
+
+fn default_cuts() -> usize {
+    1
 }
 
 fn default_roughness() -> f32 {
@@ -413,6 +451,15 @@ impl Command {
                 transform.scale = scale.unwrap_or(transform.scale);
             }
             Self::SetPartMaterial { name, material } => part(project, &name)?.material = material,
+            Self::SetPartSmooth {
+                name,
+                smooth,
+                sharp_angle,
+            } => {
+                let part = part(project, &name)?;
+                let angle = sharp_angle.or(part.smooth).unwrap_or(SHARP_ANGLE);
+                part.smooth = smooth.then_some(angle);
+            }
             Self::SetPartBone { name, bone: target } => {
                 if let Some(target) = &target {
                     bone(project, target)?;
@@ -464,6 +511,12 @@ impl Command {
                 project.parts.push(copy);
             }
             Self::BevelPart { name, amount } => mesh_ops::bevel(part(project, &name)?, amount)?,
+            Self::SubdividePart { name, flat } => {
+                subdivide::subdivide(part(project, &name)?, flat)?;
+            }
+            Self::LoopCut { name, edge, cuts } => {
+                loop_cut::loop_cut(part(project, &name)?, &edge, cuts)?;
+            }
             Self::AddBone { name, parent, head } => {
                 if let Some(parent) = &parent {
                     bone(project, parent)?;
@@ -573,6 +626,7 @@ fn push_part(
         name,
         material,
         bone: None,
+        smooth: None,
         transform,
         vertices,
         next_face_id: faces.len() as u32,

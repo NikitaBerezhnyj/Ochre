@@ -237,7 +237,7 @@ change the model with apply, then look at it with render and check numbers with 
 Units are metres. The axes are right-handed with Y up and the floor at Y = 0. Models face +Z, \
 so the model's own left is +X. Rotations are in degrees about X, then Y, then Z. A part's \
 position, rotation and scale place it in the model; mesh commands (extrude, inset, move faces or \
-vertices, bevel) and the face normals and centres that inspect lists use the part's own axes, \
+vertices, bevel, loop cut) and the face normals and centres that inspect lists use the part's own axes, \
 before that transform.
 
 Materials, parts and bones are referred to by name, faces by id. Add a material before the \

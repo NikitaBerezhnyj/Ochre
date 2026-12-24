@@ -180,6 +180,23 @@
     </div>
   {/each}
 
+  <span class="label" title="How rounded the part looks and is">Surface</span>
+  <div class="pair" role="group" aria-label="Surface">
+    <button
+      title="Shade the part as rounded. Sharp corners stay crisp."
+      aria-pressed={part.smooth !== null}
+      onclick={() => change([{ type: "set_part_smooth", name: part.name, smooth: part.smooth === null }])}
+    >
+      Smooth
+    </button>
+    <button
+      title="Cut every face into smaller ones and round the part off (subdivide)"
+      onclick={() => change([{ type: "subdivide_part", name: part.name }])}
+    >
+      Subdivide
+    </button>
+  </div>
+
   <span class="label" title="The material that paints the part">Colour</span>
   <div class="swatches" role="group" aria-label="Colours of this project">
     {#each document.materials as material (material.name)}
@@ -232,11 +249,20 @@
     font-weight: 600;
   }
 
-  .actions {
+  .actions,
+  .pair {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 4px;
+  }
+
+  .actions {
     margin: 0 8px 16px;
+  }
+
+  .pair button[aria-pressed="true"] {
+    background: var(--high);
+    box-shadow: inset 0 0 0 1px var(--accent);
   }
 
   .fields {

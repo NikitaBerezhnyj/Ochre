@@ -9,6 +9,8 @@ export type Part = {
   rotation: Vector;
   scale: Vector;
   bone: string | null;
+  /** The sharp angle of a smoothly shaded part. */
+  smooth: number | null;
   positions: number[];
   normals: number[];
   /** The face id of each triangle. */
@@ -41,6 +43,9 @@ export type Document = {
   bones: Bone[];
   clips: Clip[];
 };
+
+/** A loop cut that could be made: the edge it starts from and the line it would draw. */
+export type Loop = { edge: [number, number]; lines: number[] };
 
 /** A `Command` of ochre-core. */
 export type Command = { type: string; [field: string]: unknown };

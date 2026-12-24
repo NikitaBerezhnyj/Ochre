@@ -101,12 +101,12 @@
 
 ## feat: smooth modelling
 
-- [ ] feat: add smooth shading and subdivide
+- [x] feat: add smooth shading and subdivide
   - Do: a per-part smooth shading setting with a sharp-edge angle, and a `subdivide_part` command (Catmull-Clark, plus a flat mode that only splits faces) with a face count limit and a clear error above it. Both renderers and the GLB export use the resulting normals. MCP gets the commands through `Command`; the window gets a Smooth toggle and a Subdivide button.
   - Done when: a subdivided box is visibly round in a render, stays closed, and Godot imports the normals.
   - Check: `cargo test -p ochre-core --test subdivide`
 
-- [ ] feat: add loop cut
+- [x] feat: add loop cut
   - Do: a `loop_cut` command that splits a ring of quads starting from an edge (given by two vertex ids, or by part axis and position), with a number of cuts. Stops cleanly at non-quad faces; errors change nothing. In the window: a Cut tool that previews the loop under the pointer.
   - Done when: cutting a box or cylinder gives the expected faces and keeps it closed; verified in the running app.
   - Check: `cargo test -p ochre-core --test loop_cut`

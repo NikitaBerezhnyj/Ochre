@@ -2,14 +2,17 @@ mod clips;
 mod command;
 mod editor;
 mod eval;
+mod loop_cut;
 mod mesh_ops;
 mod model;
 mod shapes;
 mod skeleton;
+mod subdivide;
 
 pub use command::Command;
 pub use editor::Editor;
 pub use eval::{Pose, Surface};
+pub use loop_cut::{Axis, CutEdge};
 pub use mesh_ops::{Direction, Faces};
 pub use model::{Bone, BonePose, Clip, Easing, Face, Keyframe, Material, Part, Project, Transform};
 pub use skeleton::Preset;

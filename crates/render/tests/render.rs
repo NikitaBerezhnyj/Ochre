@@ -341,3 +341,28 @@ fn joints_outside_the_model_are_framed() {
     let height = rows[rows.len() - 1] - rows[0];
     assert!(height > SIZE * 3 / 4, "{height}");
 }
+
+#[test]
+fn a_smooth_part_is_shaded_without_steps() {
+    let shades = |commands: Value| {
+        let mut all = vec![cube("ball", "red", 1.0, [0.0, 0.5, 0.0])];
+        all.extend(commands.as_array().unwrap().clone());
+        let image = one(&build(all.into()), View::ThreeQuarter);
+        let mut shades: Vec<u8> = image
+            .pixels
+            .iter()
+            .filter(|&&p| hue(p) == Some('r'))
+            .map(|p| p[0])
+            .collect();
+        shades.sort_unstable();
+        shades.dedup();
+        shades.len()
+    };
+    let flat = shades(json!([{"type": "subdivide_part", "name": "ball"}]));
+    let smooth = shades(json!([
+        {"type": "subdivide_part", "name": "ball"},
+        {"type": "set_part_smooth", "name": "ball", "smooth": true},
+    ]));
+    assert!(flat <= 12, "{flat}");
+    assert!(smooth > 40, "{smooth}");
+}

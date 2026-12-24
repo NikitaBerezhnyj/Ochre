@@ -186,6 +186,36 @@ fn the_example_character_arrives_walking() {
 }
 
 #[test]
+fn smooth_normals_arrive_as_exported() {
+    let model = project(json!([
+        {"type": "add_material", "name": "stone", "color": [0.5, 0.5, 0.5]},
+        {"type": "add_box", "name": "pebble", "material": "stone",
+         "size": [1.0, 1.0, 1.0], "position": [0.0, 0.5, 0.0]},
+        {"type": "subdivide_part", "name": "pebble"},
+        {"type": "set_part_smooth", "name": "pebble", "smooth": true},
+    ]));
+    let shading: Vec<_> = model
+        .surfaces()
+        .iter()
+        .flat_map(|s| s.points.iter().zip(&s.normals))
+        .map(|(point, normal)| json!([point, normal]))
+        .collect();
+    check(
+        "smooth",
+        &model,
+        json!({
+            "bones": [],
+            "clips": {},
+            "triangles": triangles(&model),
+            "surfaces": 1,
+            "materials": {"stone": [0.5, 0.5, 0.5]},
+            "poses": [],
+            "shading": shading,
+        }),
+    );
+}
+
+#[test]
 fn a_model_without_a_skeleton_arrives_as_static_meshes() {
     let model = project(json!([
         {"type": "add_material", "name": "stone", "color": [0.5, 0.5, 0.5]},

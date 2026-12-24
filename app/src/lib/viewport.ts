@@ -1,8 +1,11 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { LineMaterial } from "three/addons/lines/LineMaterial.js";
+import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
+import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { nearest } from "./animation";
-import type { Bone, Command, Part, Vector } from "./document";
+import type { Bone, Command, Loop, Part, Vector } from "./document";
 
 // The light of crates/render, so that the window looks like the images an AI gets.
 const vertexShader = `
@@ -25,12 +28,16 @@ const fragmentShader = `
 
 const ACCENT = "#d0902f";
 
-export type Tool = "move" | "turn" | "size" | "pull";
+export type Tool = "move" | "turn" | "size" | "pull" | "cut";
 
 export type Events = {
   pick: (part: string | null, face: number | null, add: boolean) => void;
   /** How far `face` moves when `faces` are pulled out by 1, or null if they cannot be. */
   pullAxis: (part: string, faces: number[], face: number) => Promise<Vector | null>;
+  /** The loop cut across the edge of `face` nearest to `point`; rejects if there is none. */
+  loopAt: (part: string, face: number, point: Vector) => Promise<Loop>;
+  /** A click with the Cut tool. */
+  cut: (part: string, face: number, point: Vector) => void;
   /** A drag is under way and would do this. */
   preview: (commands: Command[]) => void;
   /** A drag ended; null means that nothing changed. */
@@ -76,7 +83,8 @@ export function createViewport(container: HTMLElement, events: Events) {
   const model = new THREE.Group();
   const outline = new THREE.Group();
   const joints = new THREE.Group();
-  scene.add(model, outline, joints);
+  const guide = new THREE.Group();
+  scene.add(model, outline, joints, guide);
 
   const camera = new THREE.PerspectiveCamera(35, 1, 0.01, 1000);
   const controls = new OrbitControls(camera, canvas);
@@ -219,6 +227,40 @@ export function createViewport(container: HTMLElement, events: Events) {
     return found;
   }
 
+  /** Counts what was asked of the pointer, so that late answers are dropped. */
+  let aimed = 0;
+
+  function unaim() {
+    aimed++;
+    if (!guide.children.length) return;
+    clear(guide);
+    draw();
+  }
+
+  /** Previews the loop cut under the pointer. */
+  function aim(event: PointerEvent) {
+    const hit = !rig && tool === "cut" && !event.buttons ? hitAt(event) : null;
+    if (!hit) return unaim();
+    const asked = ++aimed;
+    events.loopAt(hit.part, hit.face, hit.point.toArray()).then(
+      ({ lines }) => {
+        if (asked !== aimed) return;
+        clear(guide);
+        const geometry = new LineSegmentsGeometry().setPositions(lines);
+        // The faint second pass shows how the loop goes round the back.
+        for (const [opacity, depthTest] of [[1, true], [0.35, false]] as const) {
+          // Wide, as a one pixel line of the accent is lost on a light part.
+          const material = new LineMaterial({ color: ACCENT, linewidth: 3, transparent: true, opacity, depthTest });
+          const segments = new LineSegments2(geometry, material);
+          segments.renderOrder = 1;
+          guide.add(segments);
+        }
+        draw();
+      },
+      () => asked === aimed && unaim(),
+    );
+  }
+
   function selectedFaceAt(event: PointerEvent) {
     if (rig || tool !== "pull" || !selected) return null;
     const hit = hitAt(event);
@@ -311,9 +353,12 @@ export function createViewport(container: HTMLElement, events: Events) {
       pull.latest = event;
       drag();
     } else {
-      canvas.style.cursor = !event.buttons && selectedFaceAt(event) ? "grab" : "";
+      canvas.style.cursor = !rig && tool === "cut" ? "crosshair" : !event.buttons && selectedFaceAt(event) ? "grab" : "";
+      aim(event);
     }
   });
+  canvas.addEventListener("pointerleave", unaim);
+  controls.addEventListener("start", unaim);
   canvas.addEventListener("pointercancel", () => endPull(false));
   canvas.addEventListener("pointerup", (event) => {
     const start = pressed;
@@ -334,6 +379,7 @@ export function createViewport(container: HTMLElement, events: Events) {
     if (joint) return events.pickBone(joint, null);
     const hit = hitAt(event);
     if (rig) events.pickBone(model.getObjectByName(hit?.part ?? "")?.userData.bone ?? null, hit?.part ?? null);
+    else if (tool === "cut" && hit) events.cut(hit.part, hit.face, hit.point.toArray());
     else events.pick(hit?.part ?? null, hit?.face ?? null, event.shiftKey);
   });
 
@@ -397,8 +443,38 @@ export function createViewport(container: HTMLElement, events: Events) {
     group.clear();
   }
 
+  /** The sides of the faces, which flat ones beside each other would otherwise hide. */
+  function borders(mesh: THREE.Mesh) {
+    const positions = mesh.geometry.getAttribute("position").array;
+    const faces = mesh.userData.faces as number[];
+    // A side that two triangles of one face share is inside that face.
+    const sides = new Map<string, number[] | null>();
+    faces.forEach((face, triangle) => {
+      const corners = [0, 1, 2].map((i) => Array.from(positions.slice(triangle * 9 + i * 3, triangle * 9 + i * 3 + 3)));
+      corners.forEach((from, i) => {
+        const to = corners[(i + 1) % 3];
+        const key = `${face} ${[String(from), String(to)].sort().join(" ")}`;
+        sides.set(key, sides.has(key) ? null : [...from, ...to]);
+      });
+    });
+    const geometry = new THREE.BufferGeometry();
+    const points = [...sides.values()].flatMap((side) => side ?? []);
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
+    const material = new THREE.LineBasicMaterial({ color: "#070605", transparent: true, opacity: 0.6 });
+    return new THREE.LineSegments(geometry, material);
+  }
+
   function highlight() {
     clear(outline);
+    // Cutting needs every face in sight, and the accent is left to the cut to come.
+    if (!rig && tool === "cut") {
+      for (const mesh of model.children as THREE.Mesh[]) {
+        const lines = borders(mesh);
+        lines.applyMatrix4(mesh.matrix);
+        outline.add(lines);
+      }
+      return draw();
+    }
     const meshes = (model.children as THREE.Mesh[]).filter((mesh) =>
       rig ? !!rig.selected && mesh.userData.bone === rig.selected : mesh.name === selected?.name,
     );
@@ -435,6 +511,7 @@ export function createViewport(container: HTMLElement, events: Events) {
   }
 
   function show(parts: Part[]) {
+    unaim();
     clear(model);
     for (const part of parts) {
       const geometry = new THREE.BufferGeometry();
@@ -465,7 +542,8 @@ export function createViewport(container: HTMLElement, events: Events) {
     hinge.position.set(0, 0, 0);
     hinge.quaternion.identity();
     const index = rig?.bones.findIndex((b) => b.name === rig!.selected) ?? -1;
-    if (rig ? index < 0 || !rig.posable : !selected || tool === "pull") {
+    const handled = tool === "move" || tool === "turn" || tool === "size";
+    if (rig ? index < 0 || !rig.posable : !selected || !handled) {
       gizmo.detach();
     } else if (rig) {
       const bone = rig.bones[index];
@@ -477,12 +555,12 @@ export function createViewport(container: HTMLElement, events: Events) {
       proxy.scale.set(1, 1, 1);
       gizmo.setMode("rotate");
       gizmo.attach(proxy);
-    } else if (at && tool !== "pull") {
+    } else if (at && handled) {
       proxy.position.set(...at.position);
       const [x, y, z] = at.rotation.map(THREE.MathUtils.degToRad);
       proxy.rotation.set(x, y, z);
       proxy.scale.set(...at.scale);
-      gizmo.setMode(({ move: "translate", turn: "rotate", size: "scale" } as const)[tool]);
+      gizmo.setMode(({ move: "translate", turn: "rotate", size: "scale" } as const)[tool as "move"]);
       gizmo.attach(proxy);
     }
     draw();
@@ -492,12 +570,15 @@ export function createViewport(container: HTMLElement, events: Events) {
     selected = part;
     faces = chosen;
     tool = using;
+    unaim();
+    canvas.style.cursor = "";
     place();
     highlight();
   }
 
   function setRig(next: Rig | null) {
     rig = next;
+    unaim();
     pose();
     skeleton();
     // A drag owns the gizmo until it ends; a cancelled one has no axis left.
@@ -554,6 +635,7 @@ export function createViewport(container: HTMLElement, events: Events) {
     clear(model);
     clear(outline);
     clear(joints);
+    unaim();
     roundDot.dispose();
     renderer.dispose();
     canvas.remove();
