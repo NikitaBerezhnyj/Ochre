@@ -56,13 +56,20 @@ export function addShape(document: Document, shape: Shape, selected: Part | unde
   return { name, commands };
 }
 
-export function duplicatePart(document: Document, part: Part) {
-  const name = freeName(part.name, document.parts);
-  const [least, most] = across([part]);
-  const [x, y, z] = part.position;
-  const commands: Command[] = [
-    { type: "duplicate_part", name: part.name, new_name: name },
-    { type: "set_part_transform", name, position: [+(x + most - least + 0.05).toFixed(3), y, z] },
-  ];
-  return { name, commands };
+/** Copies the parts beside themselves, keeping how they stand to each other. */
+export function duplicateParts(document: Document, parts: Part[]) {
+  const [least, most] = across(parts);
+  const taken: { name: string }[] = [...document.parts];
+  const commands: Command[] = [];
+  const names = parts.map((part) => {
+    const name = freeName(part.name, taken);
+    taken.push({ name });
+    const [x, y, z] = part.position;
+    commands.push(
+      { type: "duplicate_part", name: part.name, new_name: name },
+      { type: "set_part_transform", name, position: [+(x + most - least + 0.05).toFixed(3), y, z] },
+    );
+    return name;
+  });
+  return { names, commands };
 }

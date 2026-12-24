@@ -19,6 +19,7 @@
   import Shapes from "@lucide/svelte/icons/shapes";
   import Undo2 from "@lucide/svelte/icons/undo-2";
   import AddShapes from "../lib/AddShapes.svelte";
+  import GroupPanel from "../lib/GroupPanel.svelte";
   import { clamp, keyAt, keyCommand, latest, newClip, sameTime, snap, STEP, turnCommands } from "../lib/animation";
   import Bones from "../lib/Bones.svelte";
   import type { Brush } from "../lib/brush";
@@ -26,7 +27,7 @@
   import Inspector from "../lib/Inspector.svelte";
   import { loadPaint } from "../lib/paint";
   import PaintPanel from "../lib/PaintPanel.svelte";
-  import { addShape, duplicatePart, freeName, type shapes } from "../lib/parts";
+  import { addShape, duplicateParts, freeName, type shapes } from "../lib/parts";
   import { sizeSticker, type Chosen } from "../lib/sticker";
   import Timeline from "../lib/Timeline.svelte";
   import { createViewport, type Tool } from "../lib/viewport";
@@ -57,7 +58,9 @@
   let inspectorDragging = $state(false);
   /** The parts as the drag in progress would leave them. */
   let previewed = $state.raw<Part[] | null>(null);
-  let selected = $state<string | null>(null);
+  /** Chosen parts; the one chosen last is `selected`. */
+  let picked = $state.raw<string[]>([]);
+  const selected = $derived(picked.at(-1) ?? null);
   let tool = $state<Tool>("move");
   /** Chosen faces of the selected part, for pulling out. */
   let faces = $state.raw<number[]>([]);
@@ -80,6 +83,7 @@
   let viewport = $state.raw<ReturnType<typeof createViewport>>();
 
   const part = $derived(current.parts.find((p) => p.name === selected));
+  const group = $derived(picked.flatMap((name) => current.parts.find((p) => p.name === name) ?? []));
   const marked = $derived(tool === "paint" && brush.mode === "picture" && !brush.repeat ? chosen : null);
   const stickerPart = $derived(current.parts.find((p) => p.name === marked?.part));
   const sticker = $derived(stickerPart?.stickers.find((s) => s.name === marked?.sticker));
@@ -126,7 +130,7 @@
     animating
       ? posingHint
       : !current.parts.length
-      ? "Add a shape, or open a project with Ctrl+O."
+      ? "Press Add to make a shape, or open a project with Ctrl+O."
       : tool === "paint" && brush.mode === "picture"
         ? pictureHint
         : tool === "paint"
@@ -137,20 +141,22 @@
         ? faces.length
           ? "Drag a highlighted face to pull it out or push it in. Shift-click adds more faces."
           : "Click a face of a part to choose it."
-        : part
-          ? `“${part.name}” is selected. ${tools.find((t) => t.tool === tool)!.hint}`
-          : "Click a part to select it. Drag to turn the view, right-drag to move it, scroll to zoom.",
+        : group.length > 1
+          ? `${group.length} parts are selected. ${tools.find((t) => t.tool === tool)!.hint}`
+          : part
+            ? `“${part.name}” is selected. ${tools.find((t) => t.tool === tool)!.hint} Shift-click selects more.`
+            : "Click a part to select it. Drag to turn the view, right-drag to move it, scroll to zoom.",
   );
 
   const projects = [{ name: "Ochre project", extensions: ["ochre"] }];
 
   $effect(() => viewport?.show(current.parts));
-  $effect(() => viewport?.select(part, tool === "pull" ? faces : [], tool));
+  $effect(() => viewport?.select(group, tool === "pull" ? faces : [], tool));
   $effect(() => viewport?.mark(marked));
   // A part or bone picked in the view may be scrolled out of its list.
   $effect(() => {
     void [selected, boneName, animating];
-    document.querySelector('.side nav [aria-pressed="true"]')?.scrollIntoView({ block: "nearest" });
+    (document.querySelector(".side nav [data-primary]") ?? document.querySelector('.side nav [aria-pressed="true"]'))?.scrollIntoView({ block: "nearest" });
   });
   $effect(() =>
     viewport?.setRig(
@@ -220,11 +226,16 @@
     return path.split(/[\\/]/).pop()!;
   }
 
+  /** Whether the tool in hand can work on several parts at once. */
+  const many = (tool: Tool) => tool === "move" || tool === "turn" || tool === "size";
+
   function choose(name: string | null, face: number | null = null, add = false) {
     if (tool !== "pull" || face === null) faces = [];
     else if (name !== selected || !add) faces = [face];
     else faces = faces.includes(face) ? faces.filter((f) => f !== face) : [...faces, face];
-    selected = name;
+    if (add && many(tool)) {
+      if (name) picked = picked.includes(name) ? picked.filter((p) => p !== name) : [...picked, name];
+    } else picked = name ? [name] : [];
     if (chosen?.part !== name) chosen = null;
     notice = null;
   }
@@ -232,6 +243,7 @@
   function pickTool(next: Tool) {
     tool = next;
     if (next !== "pull") faces = [];
+    if (!many(next)) picked = picked.slice(-1);
   }
 
   async function pullAxis(part: string, faces: number[], face: number) {
@@ -257,8 +269,8 @@
   function update(next: Document) {
     previewed = null;
     current = next;
-    const kept = next.parts.find((p) => p.name === selected);
-    if (!kept) selected = null;
+    picked = picked.filter((name) => next.parts.some((p) => p.name === name));
+    const kept = next.parts.find((p) => p.name === picked.at(-1));
     faces = faces.filter((face) => kept?.faces.includes(face));
     const holder = next.parts.find((p) => p.name === chosen?.part);
     if (!holder?.stickers.some((s) => s.name === chosen?.sticker)) chosen = null;
@@ -279,7 +291,7 @@
 
   /** For a different project, which is looked at afresh. */
   function load(next: Document) {
-    selected = null;
+    picked = [];
     faces = [];
     boneName = null;
     clipName = null;
@@ -491,7 +503,7 @@
   }
 
   function renamed(from: string, to: string) {
-    if (selected === from) selected = to;
+    picked = picked.map((name) => (name === from ? to : name));
   }
 
   function removeSticker() {
@@ -505,13 +517,19 @@
   }
 
   function duplicate() {
-    if (!part) return;
-    const made = duplicatePart(current, part);
-    change(made.commands, () => choose(made.name));
+    if (!group.length) return;
+    const made = duplicateParts(current, group);
+    change(made.commands, () => (picked = made.names));
   }
 
   function remove() {
-    if (part) change([{ type: "delete_part", name: part.name }]);
+    if (group.length) change(group.map((p) => ({ type: "delete_part", name: p.name })));
+  }
+
+  function selectAll() {
+    if (animating) return;
+    if (!many(tool)) pickTool("move");
+    picked = current.parts.map((p) => p.name);
   }
 
   function hotkey(event: KeyboardEvent) {
@@ -566,6 +584,7 @@
     if (!event.ctrlKey || event.altKey) return;
     // `code` names the physical key, so these work in any keyboard language.
     const action = {
+      KeyA: selectAll,
       KeyD: duplicate,
       KeyN: newProject,
       KeyO: openProject,
@@ -644,14 +663,6 @@
         <AddShapes {add} />
       </div>
     {/if}
-    {#if !current.parts.length}
-      <div class="empty">
-        <p>Add a shape, or ask your AI to make one</p>
-        {#if !animating}
-          <AddShapes {add} />
-        {/if}
-      </div>
-    {/if}
   </main>
 
   <div class="side">
@@ -666,9 +677,10 @@
               <li>
                 <button
                   class="part"
-                  aria-pressed={p.name === selected}
-                  title="Select {p.name}"
-                  onclick={() => choose(p.name)}
+                  aria-pressed={picked.includes(p.name)}
+                  data-primary={p.name === selected || null}
+                  title="Select {p.name}. Shift-click selects more."
+                  onclick={(event) => choose(p.name, null, event.shiftKey || event.ctrlKey)}
                 >
                   <span class="swatch" style:background={css(p.color)}></span>
                   <span class="name">{p.name}</span>
@@ -716,6 +728,8 @@
           {addPicture}
           {removeSticker}
         />
+      {:else if group.length > 1}
+        <GroupPanel document={current} parts={group} {change} {duplicate} {remove} />
       {:else if part}
         <Inspector
           bind:this={inspector}
@@ -1089,29 +1103,6 @@
     inset: 0;
     display: block;
     touch-action: none;
-  }
-
-  .empty {
-    position: absolute;
-    inset: 38% 24px auto;
-    z-index: 1;
-    display: grid;
-    justify-items: center;
-    gap: 12px;
-    color: var(--muted);
-    font-size: 15px;
-    text-align: center;
-    pointer-events: none;
-  }
-
-  .empty p {
-    margin: 0;
-  }
-
-  .empty :global(button) {
-    color: var(--text);
-    font-size: 13px;
-    pointer-events: auto;
   }
 
   footer {
