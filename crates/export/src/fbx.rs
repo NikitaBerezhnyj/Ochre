@@ -13,6 +13,15 @@ use crate::{Layout, Mesh, free, joint, layout, linear, material_index, png, rest
 const SCALE: f32 = 100.0;
 /// What FBX counts time in.
 const TICKS_PER_SECOND: f64 = 46_186_158_000.0;
+// Autodesk's reader, which Unity uses, calls a file corrupted unless these three agree.
+// The values are the ones Blender's exporter writes.
+const CREATION_TIME: &str = "1970-01-01 10:00:00:000";
+const FILE_ID: [u8; 16] = [
+    0x28, 0xb3, 0x2a, 0xeb, 0xb6, 0x24, 0xcc, 0xc2, 0xbf, 0xc8, 0xb0, 0x2a, 0xa9, 0x2b, 0xfc, 0xf1,
+];
+const FOOTER_ID: [u8; 16] = [
+    0xfa, 0xbc, 0xab, 0x09, 0xd0, 0xc8, 0xd4, 0x66, 0xb1, 0x76, 0xfb, 0x83, 0x1c, 0xf7, 0x26, 0x7e,
+];
 /// The id connections give the top of the scene.
 const ROOT: i64 = 0;
 
@@ -300,10 +309,7 @@ impl Scene {
         };
         let name = part.map_or_else(|| m.name.clone(), |p| format!("{} ({})", m.name, p.name));
         // The texture already has the material's colour under the paint.
-        let color = match part {
-            Some(_) => [1.0; 3],
-            None => m.color.map(linear),
-        };
+        let color = if part.is_some() { [1.0; 3] } else { m.color };
         // The inverse of how a reader turns the shininess of this older kind of material
         // into roughness.
         let shininess = f64::from((1.0 - m.roughness) * 10.0).powi(2);
@@ -314,7 +320,10 @@ impl Scene {
             "",
             [
                 leaf("Version", 102),
-                leaf("ShadingModel", "phong"),
+                // Unity reads DiffuseColor as sRGB, Godot's reader takes any colour of an
+                // FBX for linear. The latter looks for the values of this 3ds Max kind of
+                // material first, but only when the shading model is not a standard one.
+                leaf("ShadingModel", "unknown"),
                 leaf("MultiLayer", 0),
                 properties([
                     vector("DiffuseColor", "Color", color),
@@ -322,6 +331,12 @@ impl Scene {
                     number("Shininess", shininess),
                     number("ShininessExponent", shininess),
                     number("ReflectionFactor", m.metallic.into()),
+                    number("Opacity", 1.0),
+                    integer("3dsMax|ClassIDa", 0x3842_0192),
+                    integer("3dsMax|ClassIDb", 0x45fe_4e1b),
+                    vector("3dsMax|main|baseColor", "Color", color.map(linear)),
+                    number("3dsMax|main|roughness", m.roughness.into()),
+                    number("3dsMax|main|metalness", m.metallic.into()),
                 ]),
             ],
         );
@@ -344,6 +359,13 @@ impl Scene {
             "Clip",
             [
                 leaf("Type", "Clip"),
+                properties([property(
+                    "Path",
+                    "KString",
+                    "XRefUrl",
+                    "",
+                    [file.as_str().into()],
+                )]),
                 leaf("UseMipMap", 0),
                 leaf("Filename", file.as_str()),
                 leaf("RelativeFilename", file.as_str()),
@@ -366,6 +388,7 @@ impl Scene {
         );
         self.connect(video, map);
         self.connect_to(map, material, "DiffuseColor");
+        self.connect_to(map, material, "3dsMax|main|baseColorMap");
     }
 
     /// Every bone has a cluster, even one that moves nothing, so that readers take it for a
@@ -455,7 +478,9 @@ impl Scene {
                 time("ReferenceStop", clip.length),
             ])],
         );
-        let layer = self.object("AnimationLayer", &clip.name, "AnimLayer", "", []);
+        // Autodesk's reader drops a layer that has nothing inside it.
+        let inside = [properties([])];
+        let layer = self.object("AnimationLayer", &clip.name, "AnimLayer", "", inside);
         self.connect(layer, stack);
         for (bone, this) in project.skeleton.iter().zip(bones) {
             let rest = rest(project, &bone.name);
@@ -570,6 +595,9 @@ impl Scene {
             );
         vec![
             header,
+            leaf("FileId", FILE_ID.to_vec()),
+            leaf("CreationTime", CREATION_TIME),
+            leaf("Creator", "Ochre"),
             settings,
             documents,
             Node::new("References"),
@@ -672,7 +700,11 @@ fn write(nodes: &[Node]) -> Written<Vec<u8>> {
     for node in nodes {
         write_node(&mut writer, node)?;
     }
-    Ok(writer.finalize(&FbxFooter::default())?.into_inner())
+    let footer = FbxFooter {
+        unknown1: Some(&FOOTER_ID),
+        ..FbxFooter::default()
+    };
+    Ok(writer.finalize(&footer)?.into_inner())
 }
 
 fn write_node(writer: &mut Writer<Cursor<Vec<u8>>>, node: &Node) -> Written<()> {
