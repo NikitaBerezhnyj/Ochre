@@ -147,6 +147,11 @@
   $effect(() => viewport?.show(current.parts));
   $effect(() => viewport?.select(part, tool === "pull" ? faces : [], tool));
   $effect(() => viewport?.mark(marked));
+  // A part or bone picked in the view may be scrolled out of its list.
+  $effect(() => {
+    void [selected, boneName, animating];
+    document.querySelector('.side nav [aria-pressed="true"]')?.scrollIntoView({ block: "nearest" });
+  });
   $effect(() =>
     viewport?.setRig(
       animating
