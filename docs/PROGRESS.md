@@ -23,3 +23,4 @@ Facts for later sessions that the code does not show.
 - To run a second window next to the user's (their `tauri dev`), give it its own `WEBVIEW2_USER_DATA_FOLDER`, or it joins the running WebView2 processes and ignores the debugging port.
 - Godot's editor import compresses meshes (positions are quantised, and normals bend badly when the GLB has no tangents or UVs); loading with `GLTFDocument` does not, so check vertex data on both.
 - Paint bakes anew on each call. The window caches each part's texture in `Document` and fetches the pixels apart from the part data; `ochre-core` is built with optimisation in dev builds because a brush drag bakes on every step.
+- `put imported pictures on parts` was cut off by a usage limit on 2026-12-24: core, CLI, MCP, GLB and Godot are committed; the window part (Add picture, placing, dragging and resizing stickers) is committed and passes the type check, clippy and fmt, but was never run in the app and may be incomplete.
