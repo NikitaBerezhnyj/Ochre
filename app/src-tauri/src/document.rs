@@ -325,13 +325,13 @@ fn parts(project: &Project, baked: &mut Baked) -> Vec<PartView> {
         let own: Vec<&Surface> = surfaces.iter().filter(|s| s.part == part.name).collect();
         let paint = (!part.paint.is_empty()).then(|| {
             let mut hasher = DefaultHasher::new();
-            format!("{part:?}{color:?}").hash(&mut hasher);
+            format!("{part:?}{color:?}{:?}", project.pictures).hash(&mut hasher);
             format!("{:x}", hasher.finish())
         });
         let texture = paint.as_ref().map(|key| {
             sent.insert(key.clone());
             let entry = baked.textures.entry(key.clone());
-            &*entry.or_insert_with(|| Texture::bake(part, &own))
+            &*entry.or_insert_with(|| Texture::bake(part, &own, &project.pictures))
         });
         let mut uvs = Vec::new();
         let mut positions = Vec::new();
