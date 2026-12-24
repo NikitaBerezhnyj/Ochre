@@ -5,13 +5,85 @@
   type Props = {
     document: Document;
     part: Part;
+    /** The part as a drag in progress would leave it. */
+    shown: Part;
+    /** An axis letter is being dragged. */
+    dragging: boolean;
     change: (commands: Command[], then?: () => void) => Promise<void>;
     preview: (commands: Command[]) => void;
+    commit: (commands: Command[] | null) => void;
     renamed: (from: string, to: string) => void;
     duplicate: () => void;
     remove: () => void;
   };
-  let { document, part, change, preview, renamed, duplicate, remove }: Props = $props();
+  let { document, part, shown, dragging = $bindable(), change, preview, commit, renamed, duplicate, remove }: Props =
+    $props();
+
+  type Field = "position" | "rotation" | "scale";
+  const transform: { field: Field; label: string; tip: string; step: number }[] = [
+    { field: "position", label: "Position", tip: "Where the middle of the part is, in metres. Y is up.", step: 0.01 },
+    { field: "rotation", label: "Rotation", tip: "How far the part is turned, in degrees", step: 1 },
+    { field: "scale", label: "Scale", tip: "How much the part is stretched. 1 is its own size.", step: 0.01 },
+  ];
+  const axes = ["X", "Y", "Z"];
+  const round = (value: number) => +value.toFixed(3);
+
+  function setAxis(field: Field, axis: number, value: number): Command[] {
+    const vector: Vector = [...part[field]];
+    vector[axis] = value;
+    return [{ type: "set_part_transform", name: part.name, [field]: vector }];
+  }
+
+  function typed(input: HTMLInputElement, field: Field, axis: number) {
+    const value = input.valueAsNumber;
+    const old = round(part[field][axis]);
+    input.value = String(old);
+    // A part with no size along an axis cannot be seen or grabbed.
+    if (Number.isFinite(value) && value !== old && !(field === "scale" && !value)) {
+      change(setAxis(field, axis, value));
+    }
+  }
+
+  type Drag = { field: Field; axis: number; step: number; x: number; from: number | null; to: number | null };
+  let drag: Drag | null = null;
+
+  function press(event: PointerEvent, field: Field, axis: number, step: number) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    (window.document.activeElement as HTMLElement | null)?.blur();
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    drag = { field, axis, step, x: event.clientX, from: null, to: null };
+    dragging = true;
+  }
+
+  function move(event: PointerEvent) {
+    if (!drag) return;
+    const travel = event.clientX - drag.x;
+    if (drag.from === null && Math.abs(travel) <= 2) return;
+    // Read late: the press may have committed a typed value that is still on its way.
+    drag.from ??= part[drag.field][drag.axis];
+    let to = round(drag.from + travel * drag.step);
+    if (drag.field === "scale") {
+      // As with the gizmo, a drag must not turn the part inside out.
+      const sign = Math.sign(drag.from) || 1;
+      to = sign * Math.max(to * sign, 0.05);
+    }
+    if (to === drag.to) return;
+    drag.to = to;
+    preview(setAxis(drag.field, drag.axis, to));
+  }
+
+  function end(keep: boolean) {
+    if (!drag) return;
+    const { field, axis, from, to } = drag;
+    drag = null;
+    dragging = false;
+    if (from !== null) commit(keep && to !== null && to !== round(from) ? setAxis(field, axis, to!) : null);
+  }
+
+  export function cancel() {
+    end(false);
+  }
 
   const others = $derived(document.parts.filter((p) => p.material === part.material).length - 1);
 
@@ -79,12 +151,34 @@
     />
   {/key}
 
-  <span class="label" title="Where the middle of the part is, in metres. Y is up.">Position</span>
-  <p class="numbers">
-    {#each ["X", "Y", "Z"] as axis, i}
-      <span><small>{axis}</small> {+part.position[i].toFixed(3)} m</span>
-    {/each}
-  </p>
+  {#each transform as row (row.field)}
+    <span class="label" title={row.tip}>{row.label}</span>
+    <div class="vector" role="group" aria-label={row.label}>
+      {#each axes as axis, i}
+        <div class="axis">
+          <span
+            class="handle"
+            title="Drag sideways to change {axis}"
+            aria-hidden="true"
+            onpointerdown={(event) => press(event, row.field, i, row.step)}
+            onpointermove={move}
+            onpointerup={() => end(true)}
+            onpointercancel={() => end(false)}>{axis}</span
+          >
+          {#key part.name}
+            <input
+              type="number"
+              step="any"
+              aria-label="{row.label} {axis}"
+              value={round(shown[row.field][i])}
+              onchange={(event) => typed(event.currentTarget, row.field, i)}
+              onkeydown={(event) => event.key === "Enter" && event.currentTarget.blur()}
+            />
+          {/key}
+        </div>
+      {/each}
+    </div>
+  {/each}
 
   <span class="label" title="The material that paints the part">Colour</span>
   <div class="swatches" role="group" aria-label="Colours of this project">
@@ -164,17 +258,44 @@
     line-height: 1.5;
   }
 
-  .numbers {
+  .vector {
     display: grid;
-    color: var(--text);
-    user-select: text;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
   }
 
-  small {
-    display: inline-block;
-    width: 16px;
+  .axis {
+    display: flex;
+    border-radius: 10px;
+    background: var(--raised);
+  }
+
+  .handle {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 20px;
+    border-radius: 10px 0 0 10px;
     color: var(--muted);
-    font-size: inherit;
+    cursor: ew-resize;
+    touch-action: none;
+  }
+
+  .handle:hover,
+  .handle:active {
+    background: var(--high);
+    color: var(--text);
+  }
+
+  .axis input {
+    min-width: 0;
+    padding: 0 4px 0 2px;
+    background: transparent;
+    appearance: textfield;
+  }
+
+  .axis input::-webkit-inner-spin-button {
+    appearance: none;
   }
 
   input:not([type="color"]),

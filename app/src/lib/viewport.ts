@@ -461,7 +461,7 @@ export function createViewport(container: HTMLElement, events: Events) {
   }
 
   /** Puts the gizmo where the selected part or bone is. */
-  function place() {
+  function place(at = selected) {
     hinge.position.set(0, 0, 0);
     hinge.quaternion.identity();
     const index = rig?.bones.findIndex((b) => b.name === rig!.selected) ?? -1;
@@ -477,11 +477,11 @@ export function createViewport(container: HTMLElement, events: Events) {
       proxy.scale.set(1, 1, 1);
       gizmo.setMode("rotate");
       gizmo.attach(proxy);
-    } else if (selected && tool !== "pull") {
-      proxy.position.set(...selected.position);
-      const [x, y, z] = selected.rotation.map(THREE.MathUtils.degToRad);
+    } else if (at && tool !== "pull") {
+      proxy.position.set(...at.position);
+      const [x, y, z] = at.rotation.map(THREE.MathUtils.degToRad);
       proxy.rotation.set(x, y, z);
-      proxy.scale.set(...selected.scale);
+      proxy.scale.set(...at.scale);
       gizmo.setMode(({ move: "translate", turn: "rotate", size: "scale" } as const)[tool]);
       gizmo.attach(proxy);
     }
@@ -503,6 +503,11 @@ export function createViewport(container: HTMLElement, events: Events) {
     // A drag owns the gizmo until it ends; a cancelled one has no axis left.
     if (!gizmo.dragging || !gizmo.axis) place();
     highlight();
+  }
+
+  /** Keeps the gizmo on a part that something else is dragging. */
+  function follow(part: Part | undefined) {
+    if (!gizmo.dragging) place(part);
   }
 
   /** Forgets what a preview showed. */
@@ -554,5 +559,5 @@ export function createViewport(container: HTMLElement, events: Events) {
     canvas.remove();
   }
 
-  return { show, select, setRig, restore, dragging, cancel, frame, dispose };
+  return { show, select, follow, setRig, restore, dragging, cancel, frame, dispose };
 }

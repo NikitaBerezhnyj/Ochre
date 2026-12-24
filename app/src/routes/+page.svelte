@@ -32,6 +32,10 @@
   let settled: Pose = {};
   let timeline = $state<ReturnType<typeof Timeline>>();
   let timelineDragging = $state(false);
+  let inspector = $state<ReturnType<typeof Inspector>>();
+  let inspectorDragging = $state(false);
+  /** The parts as the drag in progress would leave them. */
+  let previewed = $state.raw<Part[] | null>(null);
   let selected = $state<string | null>(null);
   let tool = $state<Tool>("move");
   /** Chosen faces of the selected part, for pulling out. */
@@ -123,12 +127,7 @@
       pick: choose,
       pullAxis,
       preview,
-      commit: (commands) => {
-        if (commands) return void change(commands);
-        previewEnded();
-        viewport?.restore(current.parts);
-        refresh();
-      },
+      commit,
       pickBone: (name, hit) => {
         boneName = name;
         notice =
@@ -172,6 +171,7 @@
   }
 
   function update(next: Document) {
+    previewed = null;
     current = next;
     const kept = next.parts.find((p) => p.name === selected);
     if (!kept) selected = null;
@@ -185,7 +185,7 @@
 
   /** Shows what the CLI or MCP changed, but not under a drag, which relies on what it started on. */
   async function changedOutside() {
-    if (viewport?.dragging() || timelineDragging) return void setTimeout(changedOutside, 100);
+    if (viewport?.dragging() || timelineDragging || inspectorDragging) return void setTimeout(changedOutside, 100);
     pause();
     update(await invoke<Document>("view"));
   }
@@ -267,10 +267,23 @@
       then?.();
       update(next);
     } catch (error) {
-      viewport?.restore(current.parts);
-      refresh();
+      discard();
       notice = { text: String(error), failed: true };
     }
+  }
+
+  /** Ends a drag; null means that nothing changed. */
+  function commit(commands: Command[] | null) {
+    if (commands) return void change(commands);
+    previewEnded();
+    discard();
+  }
+
+  /** Forgets what a preview showed. */
+  function discard() {
+    previewed = null;
+    viewport?.restore(current.parts);
+    refresh();
   }
 
   /** The commands of the drag in progress. */
@@ -297,7 +310,9 @@
         } else if (commands) {
           const parts = await invoke<Part[]>("preview", { commands });
           if (asked !== generation) continue;
+          previewed = parts;
           viewport?.show(parts);
+          viewport?.follow(parts.find((p) => p.name === selected));
         }
         if (commands) notice = null;
       } catch (error) {
@@ -393,10 +408,11 @@
 
   function hotkey(event: KeyboardEvent) {
     // Nothing else may change the project under a drag.
-    if (viewport?.dragging() || timelineDragging) {
+    if (viewport?.dragging() || timelineDragging || inspectorDragging) {
       event.preventDefault();
       if (event.code !== "Escape") return;
       if (timelineDragging) timeline?.cancel();
+      else if (inspectorDragging) inspector?.cancel();
       else viewport?.cancel();
       return;
     }
@@ -548,9 +564,21 @@
         <p>Select a bone to see how far it is turned.</p>
       {/if}
     {:else if part}
-      <Inspector document={current} {part} {change} {preview} {renamed} {duplicate} {remove} />
+      <Inspector
+        bind:this={inspector}
+        bind:dragging={inspectorDragging}
+        document={current}
+        {part}
+        shown={previewed?.find((p) => p.name === selected) ?? part}
+        {change}
+        {preview}
+        {commit}
+        {renamed}
+        {duplicate}
+        {remove}
+      />
     {:else}
-      <p>Select a part to see its name, position, colour and bone.</p>
+      <p>Select a part to change its name, transform, colour and bone.</p>
     {/if}
   </aside>
 
