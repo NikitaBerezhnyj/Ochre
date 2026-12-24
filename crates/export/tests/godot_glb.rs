@@ -312,6 +312,76 @@ fn paint_arrives_where_it_was_put() {
     );
 }
 
+/// A PNG of four colours: red and green above, blue and white below.
+fn quarters() -> Vec<u8> {
+    let colours = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 255]];
+    let pixels: Vec<u8> = (0..64 * 64)
+        .flat_map(|i| colours[(i / 64 / 32 * 2 + i % 64 / 32) as usize])
+        .collect();
+    let mut file = Vec::new();
+    let mut encoder = png::Encoder::new(&mut file, 64, 64);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&pixels)
+        .unwrap();
+    file
+}
+
+#[test]
+fn pictures_arrive_where_they_were_put() {
+    let grey = [0.4, 0.4, 0.4];
+    let (red, green) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    let (blue, white) = ([0.0, 0.0, 1.0], [1.0, 1.0, 1.0]);
+    let mut add: Change =
+        serde_json::from_value(json!({"type": "add_picture", "name": "flag", "file": "flag.png"}))
+            .unwrap();
+    add.read_file(|_| Ok(quarters())).unwrap();
+    let commands: Vec<Change> = serde_json::from_value(json!([
+        {"type": "add_material", "name": "grey", "color": grey},
+        {"type": "add_box", "name": "head", "material": "grey",
+         "size": [1.0, 1.0, 1.0], "position": [0.0, 1.5, 0.0]},
+        {"type": "add_box", "name": "floor", "material": "grey",
+         "size": [2.0, 0.2, 2.0], "position": [0.0, -0.1, 0.0]},
+        {"type": "add_sticker", "name": "head", "sticker": "badge", "picture": "flag",
+         "position": [0.0, 0.0, 0.5], "width": 0.5},
+        {"type": "paint_picture", "name": "floor", "picture": "flag", "width": 1.0,
+         "faces": "+y"},
+    ]))
+    .unwrap();
+    let mut editor = Editor::default();
+    editor.apply(&add).unwrap();
+    editor.apply_batch(&commands).unwrap();
+    let model = editor.project();
+    check(
+        "pictures",
+        model,
+        json!({
+            "bones": [],
+            "clips": {},
+            "triangles": triangles(model),
+            "surfaces": 2,
+            "materials": {"grey (head)": [1, 1, 1], "grey (floor)": [1, 1, 1]},
+            "poses": [],
+            "paint": spots(&[
+                ([-0.12, 1.62, 0.5], red),
+                ([0.12, 1.62, 0.5], green),
+                ([-0.12, 1.38, 0.5], blue),
+                ([0.12, 1.38, 0.5], white),
+                ([0.4, 1.5, 0.5], grey),
+                ([-0.25, 0.0, -0.25], red),
+                ([0.25, 0.0, -0.25], green),
+                ([-0.25, 0.0, 0.25], blue),
+                ([0.25, 0.0, 0.25], white),
+                // One repeat further along.
+                ([0.75, 0.0, -0.25], red),
+                ([0.6, -0.2, 0.7], grey),
+            ]),
+        }),
+    );
+}
+
 #[test]
 fn a_model_without_a_skeleton_arrives_as_static_meshes() {
     let model = project(json!([
