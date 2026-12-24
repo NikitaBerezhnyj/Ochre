@@ -594,7 +594,7 @@ export function createViewport(container: HTMLElement, events: Events) {
 
   function clear(group: THREE.Group) {
     for (const child of group.children as THREE.Mesh<THREE.BufferGeometry, THREE.Material>[]) {
-      (child.material as Partial<THREE.ShaderMaterial>).uniforms?.map?.value.dispose();
+      (child.material as Partial<THREE.ShaderMaterial>).uniforms?.map?.value?.dispose();
       child.geometry.dispose();
       child.material.dispose();
     }
