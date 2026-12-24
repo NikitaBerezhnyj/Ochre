@@ -1,11 +1,13 @@
-//! Exports sample models and has Godot load them. Godot is where docs/SPEC.md says, or
-//! wherever the `GODOT` variable points.
+//! Exports sample models and has Godot load them, in the format of the test that includes
+//! this. Godot is where docs/SPEC.md says, or wherever the `GODOT` variable points.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use ochre_core::{Command as Change, Editor, Project};
+use ochre_core::{Command as Change, Editor, Project, Surface};
 use serde_json::{Value, json};
+
+use super::EXTENSION;
 
 const GODOT: &str = r"C:\Program Files\Godot\Godot_v4.7.2-stable_win64_console.exe";
 /// Printed by the script once every check has run to its end.
@@ -63,7 +65,10 @@ fn triangles(project: &Project) -> usize {
 /// The smallest and largest corner of the model in a pose.
 fn bounds(project: &Project, clip: &str, time: f32) -> [[f32; 3]; 2] {
     let pose = project.clip(clip).unwrap().pose_at(time);
-    let surfaces = project.posed_surfaces(&pose);
+    extent(&project.posed_surfaces(&pose))
+}
+
+fn extent(surfaces: &[Surface]) -> [[f32; 3]; 2] {
     let points = surfaces.iter().flat_map(|s| &s.points);
     let start = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
     points.fold(start, |[low, high], p| {
@@ -110,14 +115,18 @@ fn godot(dir: &Path, args: &[&str]) -> String {
 
 /// Has Godot load the model both ways it can, through the editor's import and at run time,
 /// and check what it got.
-fn check(name: &str, model: &Project, expected: Value) {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+fn check(name: &str, model: &Project, mut expected: Value) {
+    let file = format!("model.{EXTENSION}");
+    expected["model"] = file.as_str().into();
+    // The size of the model and which way it faces, at rest.
+    expected["rest"] = json!(extent(&model.surfaces()));
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{EXTENSION}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("project.godot"), "config_version=5\n").unwrap();
     std::fs::write(dir.join("check.gd"), include_str!("check.gd")).unwrap();
     std::fs::write(dir.join("expected.json"), expected.to_string()).unwrap();
-    ochre_export::export(model, &dir.join("model.glb")).unwrap();
+    ochre_export::export(model, &dir.join(file)).unwrap();
 
     let imported = godot(&dir, &["--import"]);
     assert!(!imported.contains("ERROR:"), "{imported}");

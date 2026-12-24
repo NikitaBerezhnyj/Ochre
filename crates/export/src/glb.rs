@@ -5,8 +5,7 @@ use std::collections::HashMap;
 use ochre_core::{Clip, Error, Material, Part, Project, Surface, Texture};
 use serde_json::{Map, Value, json};
 
-/// Keyframe samples per second.
-const RATE: f32 = 30.0;
+use crate::{Layout, free, joint, layout, linear, material_index, png, rest, tangent, times};
 
 const FLOAT: u32 = 5126;
 const UNSIGNED_SHORT: u32 = 5123;
@@ -19,12 +18,7 @@ const CLAMP_TO_EDGE: u32 = 33071;
 /// Parts bound to bones become one skinned mesh; every other part is a static mesh of its
 /// own. The project must be valid.
 pub fn glb(project: &Project) -> Result<Vec<u8>, Error> {
-    let surfaces = project.surfaces();
-    if surfaces.is_empty() {
-        return Err(Error::new(
-            "there is nothing to export; add a part first with a shape command such as add_box",
-        ));
-    }
+    let surfaces = crate::surfaces(project)?;
     let mut buffer = Buffer::default();
     let mut nodes: Vec<Value> = project
         .skeleton
@@ -62,40 +56,15 @@ pub fn glb(project: &Project) -> Result<Vec<u8>, Error> {
     }
 
     let textures = project.textures();
-    // A painted part has a material of its own after the project's, to hold its texture.
-    let painted: Vec<&Part> = project
-        .parts
-        .iter()
-        .filter(|p| textures.contains_key(p.name.as_str()))
-        .collect();
-    let mut skinned = Vec::new();
-    for part in &project.parts {
-        let faces: Vec<&Surface> = surfaces.iter().filter(|s| s.part == part.name).collect();
-        if faces.is_empty() {
-            continue;
-        }
-        let material = match painted.iter().position(|p| p.name == part.name) {
-            Some(index) => project.materials.len() + index,
-            None => material_index(project, &part.material),
-        };
-        let faces = faces.into_iter().map(|s| (material, part, s));
-        match &part.bone {
-            Some(_) => skinned.extend(faces),
-            None => {
-                let faces: Vec<_> = faces.collect();
-                scene.push(nodes.len());
-                nodes.push(json!({"name": free(project, &part.name), "mesh": meshes.len()}));
-                meshes.push(json!({
-                    "name": part.name,
-                    "primitives": [buffer.primitive(project, &textures, material, &faces)],
-                }));
-            }
-        }
-    }
-    if !skinned.is_empty() {
+    let Layout {
+        painted,
+        meshes: groups,
+    } = layout(project, &surfaces, &textures);
+    for group in groups {
         let primitives: Vec<Value> = (0..project.materials.len() + painted.len())
             .filter_map(|material| {
-                let faces: Vec<_> = skinned
+                let faces: Vec<_> = group
+                    .faces
                     .iter()
                     .filter(|f| f.0 == material)
                     .copied()
@@ -103,9 +72,13 @@ pub fn glb(project: &Project) -> Result<Vec<u8>, Error> {
                 (!faces.is_empty()).then(|| buffer.primitive(project, &textures, material, &faces))
             })
             .collect();
+        let mut node = json!({"name": free(project, group.name), "mesh": meshes.len()});
+        if group.skinned {
+            node["skin"] = 0.into();
+        }
         scene.push(nodes.len());
-        nodes.push(json!({"name": free(project, "Body"), "mesh": meshes.len(), "skin": 0}));
-        meshes.push(json!({"name": "Body", "primitives": primitives}));
+        nodes.push(node);
+        meshes.push(json!({"name": group.name, "primitives": primitives}));
     }
 
     let mut materials: Vec<Value> = project
@@ -183,64 +156,12 @@ fn material(m: &Material, name: &str, mut base: Value) -> Value {
     json!({"name": name, "doubleSided": true, "pbrMetallicRoughness": base})
 }
 
-fn material_index(project: &Project, name: &str) -> usize {
-    let found = project.materials.iter().position(|m| m.name == name);
-    found.expect("a valid project has every material it names")
-}
-
-fn joint(project: &Project, name: &str) -> usize {
-    let found = project.skeleton.iter().position(|b| b.name == name);
-    found.expect("a valid project has every bone it names")
-}
-
-/// A node name no bone has. Godot names other nodes before bones, so a bone sharing its
-/// name with one would be renamed.
-fn free(project: &Project, name: &str) -> String {
-    let mut name = name.to_owned();
-    while project.skeleton.iter().any(|b| b.name == name) {
-        name.push_str(" mesh");
-    }
-    name
-}
-
-/// Where a bone's joint is from its parent's at rest.
-fn rest(project: &Project, name: &str) -> [f32; 3] {
-    let bone = &project.skeleton[joint(project, name)];
-    let parent = bone.parent.as_ref();
-    let origin = parent.map_or([0.0; 3], |p| project.skeleton[joint(project, p)].head);
-    std::array::from_fn(|a| bone.head[a] - origin[a])
-}
-
 fn push(node: &mut Value, key: &str, child: usize) {
     let list = &mut node[key];
     if list.is_null() {
         *list = json!([]);
     }
     list.as_array_mut().expect("a list").push(child.into());
-}
-
-/// Any tangent will do, there being no normal maps, but without one Godot's import bends
-/// normals when it compresses the mesh.
-fn tangent([x, y, z]: [f32; 3]) -> [f32; 4] {
-    // A face with no area has no normal to stand square to.
-    let [a, b, c] = if [x, y, z] == [0.0; 3] {
-        [1.0, 0.0, 0.0]
-    } else if x.abs() < 0.9 {
-        [0.0, z, -y]
-    } else {
-        [-z, 0.0, x]
-    };
-    let length = (a * a + b * b + c * c).sqrt();
-    [a / length, b / length, c / length, 1.0]
-}
-
-/// From sRGB, which the project keeps, to the linear light glTF wants.
-fn linear(c: f32) -> f32 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
 }
 
 /// The quaternion (x, y, z, w) of turns about X, then Y, then Z, in degrees.
@@ -252,14 +173,6 @@ fn quaternion(degrees: [f32; 3]) -> [f32; 4] {
         cx * cy * sz - sx * sy * cz,
         cx * cy * cz + sx * sy * sz,
     ]
-}
-
-/// Every 1/30 s from the start, and the end itself.
-fn times(length: f32) -> Vec<f32> {
-    let steps = (length * RATE - 1e-3).ceil().max(1.0) as u32;
-    let mut times: Vec<f32> = (0..steps).map(|i| i as f32 / RATE).collect();
-    times.push(length);
-    times
 }
 
 #[derive(Default)]
@@ -386,14 +299,7 @@ impl Buffer {
     }
 
     fn image(&mut self, texture: &Texture) -> Value {
-        let mut data = Vec::new();
-        let mut encoder = png::Encoder::new(&mut data, texture.size, texture.size);
-        encoder.set_color(png::ColorType::Rgb);
-        encoder.set_depth(png::BitDepth::Eight);
-        encoder
-            .write_header()
-            .and_then(|mut writer| writer.write_image_data(texture.pixels.as_flattened()))
-            .expect("the pixels match the size and memory can be written");
+        let data = png(texture);
         self.bytes.resize(self.bytes.len().next_multiple_of(4), 0);
         self.views.push(json!({
             "buffer": 0,
@@ -460,12 +366,4 @@ fn container(document: Value, mut binary: Vec<u8>) -> Vec<u8> {
         file.extend(chunk);
     }
     file
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn a_face_with_no_area_still_gets_a_tangent() {
-        assert_eq!(super::tangent([0.0; 3]), [1.0, 0.0, 0.0, 1.0]);
-    }
 }
