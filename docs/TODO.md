@@ -106,7 +106,7 @@
   - Done when: a subdivided box is visibly round in a render, stays closed, and Godot imports the normals.
   - Check: `cargo test -p ochre-core --test subdivide`
 
-- [ ] feat: add loop cut
+- [x] feat: add loop cut
   - Do: a `loop_cut` command that splits a ring of quads starting from an edge (given by two vertex ids, or by part axis and position), with a number of cuts. Stops cleanly at non-quad faces; errors change nothing. In the window: a Cut tool that previews the loop under the pointer.
   - Done when: cutting a box or cylinder gives the expected faces and keeps it closed; verified in the running app.
   - Check: `cargo test -p ochre-core --test loop_cut`
