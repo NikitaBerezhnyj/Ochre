@@ -9,6 +9,7 @@ import json
 import math
 import os
 import random
+import shutil
 import struct
 import subprocess
 import sys
@@ -237,7 +238,10 @@ def pier(m):
     m.fill(deck, WOOD)
     for i, x in enumerate((-0.8, -0.4, 0, 0.4, 0.8)):
         if i % 2:
-            m.brush(deck, [0.68, 0.46, 0.25], [[x, 0.125, -0.5], [x, 0.125, 0.5]], 0.17)
+            light = [0.68, 0.46, 0.25]
+            m.brush(deck, light, [[x, 0.125, -0.5], [x, 0.125, 0.5]], 0.17)
+            for z in (-0.5, 0.5):
+                m.brush(deck, light, [[x, 0.125, z], [x, -0.125, z]], 0.17)
     for x in (-0.6, -0.2, 0.2, 0.6):
         m.brush(deck, WOOD_DARK, [[x, 0.125, -0.5], [x, 0.125, 0.5]], 0.018)
         for z in (-0.5, 0.5):
@@ -480,11 +484,24 @@ def facing(commands, turn):
             rotations[c["new_name"]] = [x, -y, -z]
         elif c["type"] == "set_part_transform":
             rotations[c["name"]] = c["rotation"]
-    # Parts are turned about X first, so adding the turn to Y is exact only for parts
-    # with no roll; the rest are near enough to upright for a preview.
-    return [{"type": "set_part_transform", "name": n,
-             "rotation": [rotations.get(n, [0, 0, 0])[0], rotations.get(n, [0, 0, 0])[1] + turn,
-                          rotations.get(n, [0, 0, 0])[2]]} for n in names] if turn else []
+    return [{"type": "set_part_transform", "name": n, "rotation": turned(rotations.get(n, [0, 0, 0]), turn)}
+            for n in names] if turn else []
+
+
+def turned(rotation, turn):
+    """A part's rotation, about X then Y then Z, followed by a turn about the scene's Y."""
+    x, y, z = map(math.radians, rotation)
+    cx, sx, cy, sy, cz, sz = math.cos(x), math.sin(x), math.cos(y), math.sin(y), math.cos(z), math.sin(z)
+    # The left column and the bottom row of Rz * Ry * Rx, which give the angles back.
+    matrix = [[cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
+              [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
+              [-sy, cy * sx, cy * cx]]
+    c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+    top, middle, bottom = matrix
+    top, bottom = ([c * a + s * b for a, b in zip(top, bottom)], [c * b - s * a for a, b in zip(top, bottom)])
+    angles = (math.atan2(bottom[1], bottom[2]), math.asin(max(-1.0, min(1.0, -bottom[0]))),
+              math.atan2(middle[0], top[0]))
+    return [round(math.degrees(angle), 3) for angle in angles]
 
 
 def scene():
@@ -594,6 +611,7 @@ def fbx_textures(path):
 
 def export(name, path):
     folder = OUT / name
+    shutil.rmtree(folder, ignore_errors=True)
     (folder / "Textures").mkdir(parents=True, exist_ok=True)
     ochre("export", path, folder / f"{name}.fbx")
     textures = fbx_textures(folder / f"{name}.fbx")
