@@ -1,0 +1,132 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NAME: ${{ github.event.repository.name }}
+  VERSION_COMMAND: cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version'
+  CHECK_COMMAND: npm --prefix app ci && npm --prefix app run check && npm --prefix app run build && cargo fmt --check && cargo clippy --locked --workspace -- -D warnings && cargo test --locked --workspace
+  BUILD_COMMAND: >-
+    if [ "$ARGS" = cli ]; then cargo build --release --locked -p ochre-cli;
+    else npm --prefix app ci && npm --prefix app run bundle -- --bundles "$ARGS"; fi
+  # linuxdeploy is an AppImage itself, and runners have no FUSE for it.
+  APPIMAGE_EXTRACT_AND_RUN: 1
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+      release: ${{ steps.read.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: read
+        run: |
+          version=$(${{ env.VERSION_COMMAND }})
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
+            echo "Tag v$version already exists, nothing to release"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  check:
+    needs: version
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev patchelf xdg-utils
+      - name: Godot, which the export tests load their models into
+        run: |
+          curl -fsSLo godot.zip https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip
+          unzip -q godot.zip -d "$RUNNER_TEMP"
+          echo "GODOT=$RUNNER_TEMP/Godot_v4.7.2-stable_linux.x86_64" >> "$GITHUB_ENV"
+      - run: ${{ env.CHECK_COMMAND }}
+
+  build:
+    needs: [version, check]
+    if: needs.version.outputs.release == 'true'
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { target: x86_64-windows-setup, os: windows-latest, file: "target/release/bundle/nsis/Ochre_${{ needs.version.outputs.version }}_x64-setup.exe", archive: zip, args: nsis }
+          - { target: x86_64-linux-deb, os: ubuntu-24.04, file: "target/release/bundle/deb/Ochre_${{ needs.version.outputs.version }}_amd64.deb", archive: tar.gz, args: deb }
+          - { target: x86_64-linux-rpm, os: ubuntu-24.04, file: "target/release/bundle/rpm/Ochre-${{ needs.version.outputs.version }}-1.x86_64.rpm", archive: tar.gz, args: rpm }
+          - { target: x86_64-linux-appimage, os: ubuntu-24.04, file: "target/release/bundle/appimage/Ochre_${{ needs.version.outputs.version }}_amd64.AppImage", archive: tar.gz, args: appimage }
+          - { target: x86_64-linux-cli, os: ubuntu-24.04, file: "target/release/ochre", archive: tar.gz, args: cli }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev patchelf xdg-utils
+      - run: ${{ env.BUILD_COMMAND }}
+        env:
+          TARGET: ${{ matrix.target }}
+          ARGS: ${{ matrix.args }}
+      - name: Package
+        run: |
+          name="${{ env.NAME }}-v${{ needs.version.outputs.version }}-${{ matrix.target }}"
+          mkdir "$name"
+          cp "${{ matrix.file }}" README.md LICENSE "$name/"
+          if [ "${{ matrix.archive }}" = zip ]; then
+            if command -v zip > /dev/null; then zip -qr "$name.zip" "$name"; else 7z a -tzip "$name.zip" "$name" > /dev/null; fi
+          else
+            tar czf "$name.tar.gz" "$name"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: ${{ env.NAME }}-v*.${{ matrix.archive }}
+          if-no-files-found: error
+
+  release:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${{ needs.version.outputs.version }}" dist/* \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "v${{ needs.version.outputs.version }}" \
+            --generate-notes
