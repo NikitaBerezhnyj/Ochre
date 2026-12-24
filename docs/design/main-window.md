@@ -20,5 +20,6 @@ The window starts maximized. Icons are Lucide, 18 px, stroke 1.75.
 - With the Paint tool the right panel is Paint instead: Brush / Fill / Erase / Picture, eight colours and a picker, Size in cm and Softness, and for the part painted last Fill whole part and Remove all paint.
 - Picture mode has Add picture, the list of imported pictures and Stick / Repeat. Stick places a sticker with a click; a chosen sticker has an ochre frame with corner handles (drag it to move, a corner to resize), Size and Turn sliders and Remove sticker (Delete). Repeat tiles the picture over the clicked faces, or the whole part, at Repeat size.
 - Bottom, Animate only: clip picker, play, loop, timeline with keyframes.
+- W, A, S, D held down move the camera over the floor, in Model and Animate; with Ctrl they keep their other meanings.
 - Status line with a one-sentence hint about what can be done now.
 - Empty project: only the grid; the status line says to press Add.

@@ -1022,6 +1022,45 @@ export function createViewport(container: HTMLElement, events: Events) {
   }
 
   /** Looks at the whole model from the front, its left and above. */
+  /** Keys that move the camera while held, as steps to the right and forward. By `code`, for any keyboard language. */
+  const WALK: Record<string, [number, number]> = { KeyW: [0, 1], KeyS: [0, -1], KeyA: [-1, 0], KeyD: [1, 0] };
+  const held = new Set<string>();
+  let walking = 0;
+
+  function walk(before: number) {
+    walking = requestAnimationFrame((now) => {
+      const seconds = Math.min(now - before, 50) / 1000;
+      // Along the floor, whichever way the camera tilts; farther out, faster.
+      const right = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 0);
+      const forward = new THREE.Vector3().crossVectors(camera.up, right);
+      const step = new THREE.Vector3();
+      for (const code of held) step.addScaledVector(right, WALK[code][0]).addScaledVector(forward, WALK[code][1]);
+      step.setLength(step.lengthSq() ? camera.position.distanceTo(controls.target) * seconds : 0);
+      camera.position.add(step);
+      controls.target.add(step);
+      controls.update();
+      unaim();
+      unring();
+      if (held.size) walk(now);
+      else walking = 0;
+    });
+  }
+
+  function keyDown(event: KeyboardEvent) {
+    const typing = (event.target as HTMLElement).matches(
+      "select, textarea, input:not([type=color], [type=checkbox], [type=range])",
+    );
+    // With Ctrl these are other commands, and a drag relies on the view it started in.
+    if (!WALK[event.code] || typing || event.ctrlKey || event.metaKey || event.altKey || dragging()) return;
+    held.add(event.code);
+    if (!walking) walk(performance.now());
+  }
+  const keyUp = (event: KeyboardEvent) => held.delete(event.code);
+  const letGo = () => held.clear();
+  window.addEventListener("keydown", keyDown);
+  window.addEventListener("keyup", keyUp);
+  window.addEventListener("blur", letGo);
+
   function frame() {
     const bounds = new THREE.Box3().setFromObject(model);
     if (bounds.isEmpty()) bounds.set(new THREE.Vector3(-1, 0, -1), new THREE.Vector3(1, 1.6, 1));
@@ -1038,6 +1077,10 @@ export function createViewport(container: HTMLElement, events: Events) {
   }
 
   function dispose() {
+    window.removeEventListener("keydown", keyDown);
+    window.removeEventListener("keyup", keyUp);
+    window.removeEventListener("blur", letGo);
+    cancelAnimationFrame(walking);
     cancelAnimationFrame(pending);
     resize.disconnect();
     gizmo.dispose();
