@@ -48,6 +48,9 @@ export const localRadius = (radius: number, matrix: THREE.Matrix4) => radius / M
 
 export const round = (value: number) => +value.toFixed(4);
 
+/** A size in metres, as a command on the paint of a part takes it. */
+export const localSize = (metres: number, matrix: THREE.Matrix4) => round(Math.max(localRadius(metres, matrix), 0.0001));
+
 /** The rim of the brush on a face, in model space, shaped as it will paint. */
 export function brushRim({ part, point, normal }: Spot, radius: number) {
   const matrix = partMatrix(part);
@@ -70,8 +73,8 @@ export function createStroke(brush: Brush, part: Part): Drag {
   const commands: Command[] = [];
   const matrix = partMatrix(part);
   const inverse = matrix.clone().invert();
-  const radius = round(Math.max(localRadius(brush.radius, matrix), 0.0001));
-  const tile = round(Math.max(localRadius(brush.tile, matrix), 0.0001));
+  const radius = localSize(brush.radius, matrix);
+  const tile = localSize(brush.tile, matrix);
   const filled: number[] = [];
   /** The line being drawn, and where the pointer was last on it. */
   let line: { points: number[][]; seen: THREE.Vector3 } | null = null;

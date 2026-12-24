@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { localRadius, partMatrix, round, type Brush, type Drag, type Spot } from "./brush";
+import { localSize, partMatrix, round, type Brush, type Drag, type Spot } from "./brush";
 import type { Command, Part, Sticker } from "./document";
 import { freeName } from "./parts";
 
@@ -40,7 +40,7 @@ const local = (part: Part, point: THREE.Vector3) => point.clone().applyMatrix4(p
 export function newSticker(brush: Brush, part: Part): StickerDrag {
   const { name } = part;
   const sticker = freeName("Sticker 1", part.stickers);
-  const width = round(Math.max(localRadius(brush.width, partMatrix(part)), 0.0001));
+  const width = localSize(brush.width, partMatrix(part));
   const commands: Command[] = [];
   function add(spot: Spot | null) {
     if (spot?.part.name !== name) return false;

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Brush } from "./brush";
+  import { localSize, partMatrix, type Brush } from "./brush";
   import type { Command, Part, Sticker, Vector } from "./document";
   import { sizeSticker, span, type Chosen } from "./sticker";
 
@@ -203,7 +203,10 @@
       {#if brush.repeat && brush.picture}
         <button
           title="Cover all of this part with the picture"
-          onclick={() => change([{ type: "paint_picture", name: part.name, picture: brush.picture, width: brush.tile }])}
+          onclick={() => {
+            const width = localSize(brush.tile, partMatrix(part));
+            change([{ type: "paint_picture", name: part.name, picture: brush.picture, width }]);
+          }}
         >
           Cover whole part
         </button>
