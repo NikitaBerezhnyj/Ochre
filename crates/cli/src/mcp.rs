@@ -249,6 +249,11 @@ the material colour; erase_brush takes paint off again. Brush points are in the 
 and vertices that inspect lists. Shape a part before painting it, since brush paint stays where \
 it was put when the surface moves. Check the result with render.
 
+To put a PNG or JPEG file on a model, import it once with add_picture and its file path. \
+add_sticker lays it on one spot of a part, such as a logo or a face; set_sticker moves, resizes \
+and turns it. paint_picture repeats it over a part or faces, such as bricks or cloth. Neither \
+needs UVs, and both are paint: later paint covers them and clear_paint removes them.
+
 To animate a model, give it bones (add_skeleton fits a whole set to a height, move_bone adjusts \
 them) and bind each part to one with set_part_bone. A bone's head is its joint, in model space. \
 At rest every bone has the model's axes, so for a limb hanging down a negative X rotation swings \
