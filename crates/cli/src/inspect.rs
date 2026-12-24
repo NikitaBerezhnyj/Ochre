@@ -26,11 +26,18 @@ struct PartSummary<'a> {
     scale: [f32; 3],
     /// The sharp angle of a smoothly shaded part; null when its faces are flat.
     smooth: Option<f32>,
+    /// How many times it has been painted on.
+    #[serde(skip_serializing_if = "is_zero")]
+    paint_strokes: usize,
     bounds: Option<Bounds>,
     vertex_count: usize,
     face_count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     part_space: Option<Mesh<'a>>,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 #[derive(Serialize)]
@@ -97,6 +104,7 @@ pub fn inspect<'a>(
             rotation: part.transform.rotation,
             scale: part.transform.scale,
             smooth: part.smooth,
+            paint_strokes: part.paint.len(),
             bounds: bounds(surfaces.iter().filter(|s| s.part == part.name)),
             vertex_count: part.vertices.len(),
             face_count: part.faces.len(),
