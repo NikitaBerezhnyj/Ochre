@@ -308,7 +308,10 @@
     run(async () => {
       if (!drawable) return;
       const path = await save({
-        filters: [{ name: "GLB model", extensions: ["glb"] }],
+        filters: [
+          { name: "GLB model", extensions: ["glb"] },
+          { name: "FBX model, for Unity", extensions: ["fbx"] },
+        ],
         defaultPath: (current.path ?? "model.ochre").replace(/\.ochre$/i, "") + ".glb",
       });
       if (!path) return;
@@ -564,7 +567,7 @@
     <button title="Save the project (Ctrl+S, or Ctrl+Shift+S to choose another file)" onclick={() => saveProject()}>
       Save
     </button>
-    <button title="Make a GLB file for a game engine" disabled={!drawable} onclick={exportModel}>Export</button>
+    <button title="Make a GLB or FBX file for a game engine" disabled={!drawable} onclick={exportModel}>Export</button>
     <span class="gap"></span>
     <div class="modes" role="group" aria-label="Mode">
       <button title="Shape and colour the parts" aria-pressed={!animating} onclick={() => setMode(false)}>Model</button>
