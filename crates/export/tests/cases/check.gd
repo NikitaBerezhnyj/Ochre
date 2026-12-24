@@ -63,6 +63,10 @@ func check(scene: Node, expected: Dictionary, exact: bool) -> void:
 			triangles += instance.mesh.surface_get_arrays(s)[Mesh.ARRAY_INDEX].size() / 3
 			var material := instance.mesh.surface_get_material(s) as BaseMaterial3D
 			materials[material.resource_name] = material.albedo_color
+			# A painted part's material is named after the part too.
+			var finish: Array = expected.finish[material.resource_name.get_slice(" (", 0)]
+			expect(absf(material.roughness - finish[0]) < 0.01 and absf(material.metallic - finish[1]) < 0.01,
+				"%s has roughness %f and metallic %f, not %s" % [material.resource_name, material.roughness, material.metallic, finish])
 	expect(triangles == int(expected.triangles), "triangles: %d" % triangles)
 	expect(surfaces == int(expected.surfaces), "surfaces: %d" % surfaces)
 	expect(materials.size() == expected.materials.size(), "materials: %s" % [materials])

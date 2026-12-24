@@ -120,6 +120,12 @@ fn check(name: &str, model: &Project, mut expected: Value) {
     expected["model"] = file.as_str().into();
     // The size of the model and which way it faces, at rest.
     expected["rest"] = json!(extent(&model.surfaces()));
+    let finish: std::collections::BTreeMap<_, _> = model
+        .materials
+        .iter()
+        .map(|m| (&m.name, [m.roughness, m.metallic]))
+        .collect();
+    expected["finish"] = json!(finish);
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{EXTENSION}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
