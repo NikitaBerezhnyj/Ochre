@@ -129,6 +129,11 @@
   - Do: a Paint tool with colour, brush size, softness, fill and erase. One drag is one undo step. The Three.js viewport shows the baked texture.
   - Done when: a face with eyes can be painted on a character with the mouse; verified in the running app.
 
+- [ ] feat: put imported pictures on parts
+  - Do: import a PNG or JPEG and put it on a part without any UV editing: as a sticker placed on a spot (position, size, rotation) or as a repeating fill of a part or faces. It is another kind of paint stroke, so it survives mesh edits and undoes like one. The picture is stored inside the `.ochre` file, scaled down to a sensible limit. Command for CLI and MCP (file path), and in the window an "Add picture" button with dragging and resizing of the sticker. Renders and GLB export include it.
+  - Done when: a sticker and a repeating fill show in renders, in Godot and in the running app.
+  - Check: `cargo test -p ochre-core --test pictures`
+
 ## feat: FBX export
 
 - [ ] feat: export FBX with skeleton and clips

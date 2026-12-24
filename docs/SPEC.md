@@ -18,7 +18,7 @@ Finished for this round: through MCP alone an AI builds a low-poly character wit
 - Clips: name, length in seconds, loop flag, keyframes holding a whole or partial pose, easing (linear, ease in-out, step). Pose mirroring swaps left and right.
 - Smooth modelling: smooth shading with a sharp-edge angle, subdivide, loop cut.
 - Smooth joints: a part can bend across a chain of bones with automatic skin weights (up to 4 per vertex).
-- Painting: colours painted on parts by brush or by command, baked to a texture with automatic UVs.
+- Painting: colours painted on parts by brush or by command, baked to a texture with automatic UVs. Imported PNG or JPEG pictures go on as stickers or repeating fills.
 - Images: front, back, left, right, top and three-quarter views, several in one sheet, optional bone overlay and face ids. A clip renders as a contact sheet of frames from a chosen view. No window is needed.
 - MCP (`ochre mcp`, stdio): few tools — create or open, inspect, apply a command batch, render, render clip, export. Renders return images. Command shapes are described in the tool schema so an AI can work without reading documentation. With the app open on that project, changes appear live and join its undo history; otherwise the file is edited.
 - CLI: `ochre new|inspect|apply|render|sheet|export|mcp`.
@@ -32,7 +32,7 @@ Finished for this round: through MCP alone an AI builds a low-poly character wit
 - Parts are bound rigidly: each vertex has weight 1.0 on one bone, exported as one skinned mesh unless a part is set to bend smoothly.
 
 ## Out of scope
-Sculpting, importing image textures and UV editing, node materials, manual weight painting, IK, physics, film rendering, importing other formats, Unreal, chat inside the app, Alizarin changes and shared libraries with it.
+Sculpting, UV editing, node materials, manual weight painting, IK, physics, film rendering, importing other formats, Unreal, chat inside the app, Alizarin changes and shared libraries with it.
 
 ## Technical decisions
 - Rust core, Tauri 2 window, SvelteKit UI, Three.js viewport. Same stack as Alizarin.
