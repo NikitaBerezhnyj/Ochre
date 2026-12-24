@@ -25,13 +25,14 @@ const FOOTER_ID: [u8; 16] = [
 /// The id connections give the top of the scene.
 const ROOT: i64 = 0;
 
-pub fn fbx(project: &Project) -> Result<Vec<u8>, Error> {
+/// `model` is the name of the file, which the images inside are named after.
+pub fn fbx(project: &Project, model: &str) -> Result<Vec<u8>, Error> {
     let surfaces = crate::surfaces(project)?;
     let textures = project.textures();
     let layout = layout(project, &surfaces, &textures);
     let mut scene = Scene::default();
     let bones = scene.skeleton(project);
-    scene.meshes(project, &layout, &textures, &bones);
+    scene.meshes(project, model, &layout, &textures, &bones);
     let takes: Vec<Node> = if project.skeleton.is_empty() {
         Vec::new()
     } else {
@@ -261,6 +262,7 @@ impl Scene {
     fn meshes(
         &mut self,
         project: &Project,
+        file: &str,
         layout: &Layout,
         textures: &HashMap<&str, Texture>,
         bones: &[Joint],
@@ -276,7 +278,7 @@ impl Scene {
             used.dedup();
             for &index in &used {
                 let id = *materials[index].get_or_insert_with(|| {
-                    self.material(project, &layout.painted, textures, index)
+                    self.material(project, file, &layout.painted, textures, index)
                 });
                 self.connect(id, model);
             }
@@ -297,6 +299,7 @@ impl Scene {
     fn material(
         &mut self,
         project: &Project,
+        file: &str,
         painted: &[&Part],
         textures: &HashMap<&str, Texture>,
         index: usize,
@@ -341,17 +344,18 @@ impl Scene {
             ],
         );
         if let Some(part) = part {
-            self.texture(id, index, part, &textures[part.name.as_str()]);
+            let name = format!("{file}_{}_{index}", part.name);
+            self.texture(id, &name, &textures[part.name.as_str()]);
         }
         id
     }
 
-    /// The image goes inside the file. Importers may unpack it beside the model, so each
-    /// has a name of its own that any file system takes.
-    fn texture(&mut self, material: i64, index: usize, part: &Part, texture: &Texture) {
+    /// The image goes inside the file. Importers unpack it into a folder that several models
+    /// may share, so its name tells the model too and is one any file system takes.
+    fn texture(&mut self, material: i64, name: &str, texture: &Texture) {
         let safe = |c: char| if c.is_alphanumeric() { c } else { '_' };
-        let part: String = part.name.chars().map(safe).collect();
-        let file = format!("{part}_{index}.png");
+        let name: String = name.chars().map(safe).collect();
+        let file = format!("{name}.png");
         let video = self.object(
             "Video",
             &file,

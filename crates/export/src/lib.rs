@@ -8,7 +8,6 @@ use std::path::Path;
 
 use ochre_core::{Error, Part, Project, Surface, Texture};
 
-pub use fbx::fbx;
 pub use glb::glb;
 
 /// Keyframe samples per second.
@@ -17,9 +16,12 @@ const RATE: f32 = 30.0;
 /// Writes the project to `path` in the format its extension names.
 pub fn export(project: &Project, path: &Path) -> Result<(), Error> {
     let extension = path.extension().and_then(|e| e.to_str());
-    let write = match extension.map(str::to_ascii_lowercase).as_deref() {
-        Some("glb") => glb,
-        Some("fbx") => fbx,
+    let file = match extension.map(str::to_ascii_lowercase).as_deref() {
+        Some("glb") => glb(project)?,
+        Some("fbx") => {
+            let model = path.file_stem().unwrap_or_default().to_string_lossy();
+            fbx::fbx(project, &model)?
+        }
         _ => {
             return Err(Error::new(format!(
                 "cannot export to {}: give the file a name ending in .glb or .fbx",
@@ -27,7 +29,7 @@ pub fn export(project: &Project, path: &Path) -> Result<(), Error> {
             )));
         }
     };
-    std::fs::write(path, write(project)?)
+    std::fs::write(path, file)
         .map_err(|e| Error::new(format!("cannot write {}: {e}", path.display())))
 }
 
