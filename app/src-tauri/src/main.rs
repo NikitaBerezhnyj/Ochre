@@ -7,7 +7,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use document::{Document, PartView, Posed, View};
 use ochre_core::{Command, Error};
-use tauri::State;
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 
 type Open<'a> = State<'a, Mutex<Document>>;
 
@@ -96,7 +96,21 @@ fn change(
     Ok(document.view())
 }
 
+/// Lets the CLI and MCP work on the open project. Returns the discovery file.
+fn link(app: AppHandle) -> Result<PathBuf, Error> {
+    let folder = ochre_link::folder().ok_or_else(|| Error::new("LOCALAPPDATA is not set"))?;
+    ochre_link::serve(&folder, move |file, commands| {
+        let served = lock(&app.state()).serve(file, commands);
+        if !commands.is_empty() && matches!(served, Some(Ok(_))) {
+            // The window asks for the project itself, so it never gets an outdated one.
+            let _ = app.emit("changed", ());
+        }
+        served
+    })
+}
+
 fn main() {
+    let mut discovery = None;
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Mutex::new(Document::default()))
@@ -113,6 +127,19 @@ fn main() {
             undo,
             redo
         ])
-        .run(tauri::generate_context!())
-        .expect("failed to run Ochre");
+        .build(tauri::generate_context!())
+        .expect("failed to run Ochre")
+        .run(move |app, event| match event {
+            RunEvent::Ready => {
+                discovery = link(app.clone())
+                    .inspect_err(|e| eprintln!("the CLI and MCP cannot reach this window: {e}"))
+                    .ok();
+            }
+            RunEvent::Exit => {
+                if let Some(file) = &discovery {
+                    let _ = std::fs::remove_file(file);
+                }
+            }
+            _ => {}
+        });
 }

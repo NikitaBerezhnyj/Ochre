@@ -86,6 +86,19 @@ impl Document {
         Ok(())
     }
 
+    /// Answers the CLI and MCP, which mean `file`: `None` if another project is open,
+    /// otherwise the project after the commands.
+    pub fn serve(&mut self, file: &Path, commands: &[Command]) -> Option<Result<Project, Error>> {
+        if !ochre_link::same_file(self.path.as_deref()?, file) {
+            return None;
+        }
+        let applied = match commands {
+            [] => Ok(()),
+            _ => self.apply(commands),
+        };
+        Some(applied.map(|()| self.editor.project().clone()))
+    }
+
     pub fn export(&self, path: &Path) -> Result<(), Error> {
         ochre_export::export(self.editor.project(), path)
     }

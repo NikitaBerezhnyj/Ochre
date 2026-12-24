@@ -2121,6 +2121,7 @@ version = "0.1.0"
 dependencies = [
  "ochre-core",
  "ochre-export",
+ "ochre-link",
  "serde",
  "serde_json",
  "tauri",

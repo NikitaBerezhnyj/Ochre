@@ -1,5 +1,6 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
   import { open, save } from "@tauri-apps/plugin-dialog";
   import { onMount, untrack } from "svelte";
   import { clamp, keyAt, keyCommand, latest, newClip, sameTime, snap, STEP, turnCommands } from "../lib/animation";
@@ -137,7 +138,11 @@
     });
     viewport = created;
     run(async () => load(await invoke<Document>("view")));
-    return () => created.dispose();
+    const listening = listen("changed", changedOutside);
+    return () => {
+      listening.then((stop) => stop());
+      created.dispose();
+    };
   });
 
   function fileName(path: string) {
@@ -176,6 +181,13 @@
     clipName = shown?.name ?? null;
     if (!shown) time = 0;
     else if (time > latest(shown) && !keyAt(shown, time)) time = latest(shown);
+  }
+
+  /** Shows what the CLI or MCP changed, but not under a drag, which relies on what it started on. */
+  async function changedOutside() {
+    if (viewport?.dragging() || timelineDragging) return void setTimeout(changedOutside, 100);
+    pause();
+    update(await invoke<Document>("view"));
   }
 
   /** For a different project, which is looked at afresh. */
