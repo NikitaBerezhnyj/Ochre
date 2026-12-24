@@ -1,6 +1,9 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::Mutex;
+
+use ochre_core::{Editor, Project};
 
 use serde_json::{Value, json};
 
@@ -231,4 +234,44 @@ fn exports_a_model_and_only_to_glb() {
     ok(&dir, &["new", "empty.ochre"], "");
     let error = fails(&dir, &["export", "empty.ochre", "empty.glb"]);
     assert!(error.contains("add a part"), "{error}");
+}
+
+#[test]
+fn works_on_the_project_in_the_app_that_has_it_open() {
+    let dir = model("cli_live");
+    let file = dir.join("m.ochre");
+    let before = std::fs::read(&file).unwrap();
+    let editor = Editor::new(Project::load(&file).unwrap()).unwrap();
+    let (open, served) = (file.clone(), Mutex::new(editor));
+    ochre_link::serve(&dir.join("Ochre"), move |asked, commands| {
+        ochre_link::same_file(asked, &open).then(|| {
+            let mut editor = served.lock().unwrap();
+            if !commands.is_empty() {
+                editor.apply_batch(commands)?;
+            }
+            Ok(editor.project().clone())
+        })
+    })
+    .unwrap();
+    let linked = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_ochre"))
+            .args(args)
+            .current_dir(&dir)
+            .env("LOCALAPPDATA", &dir)
+            .output()
+            .unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{args:?}: {errors}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+
+    let command = json!({"type": "delete_part", "name": "body"}).to_string();
+    let said = linked(&["apply", "m.ochre", &command]);
+    assert!(said.contains("open in Ochre"), "{said}");
+    let summary: Value = serde_json::from_str(&linked(&["inspect", "m.ochre"])).unwrap();
+    assert!(
+        !summary["parts"].to_string().contains("\"body\""),
+        "{summary}"
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), before);
 }

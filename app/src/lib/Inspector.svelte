@@ -1,0 +1,358 @@
+<script lang="ts">
+  import type { Command, Document, Part, Vector } from "./document";
+  import { freeName } from "./parts";
+
+  type Props = {
+    document: Document;
+    part: Part;
+    /** The part as a drag in progress would leave it. */
+    shown: Part;
+    /** An axis letter is being dragged. */
+    dragging: boolean;
+    change: (commands: Command[], then?: () => void) => Promise<void>;
+    preview: (commands: Command[]) => void;
+    commit: (commands: Command[] | null) => void;
+    renamed: (from: string, to: string) => void;
+    duplicate: () => void;
+    remove: () => void;
+  };
+  let { document, part, shown, dragging = $bindable(), change, preview, commit, renamed, duplicate, remove }: Props =
+    $props();
+
+  type Field = "position" | "rotation" | "scale";
+  const transform: { field: Field; label: string; tip: string; step: number }[] = [
+    { field: "position", label: "Position", tip: "Where the middle of the part is, in metres. Y is up.", step: 0.01 },
+    { field: "rotation", label: "Rotation", tip: "How far the part is turned, in degrees", step: 1 },
+    { field: "scale", label: "Scale", tip: "How much the part is stretched. 1 is its own size.", step: 0.01 },
+  ];
+  const axes = ["X", "Y", "Z"];
+  const round = (value: number) => +value.toFixed(3);
+
+  function setAxis(field: Field, axis: number, value: number): Command[] {
+    const vector: Vector = [...part[field]];
+    vector[axis] = value;
+    return [{ type: "set_part_transform", name: part.name, [field]: vector }];
+  }
+
+  function typed(input: HTMLInputElement, field: Field, axis: number) {
+    const value = input.valueAsNumber;
+    const old = round(part[field][axis]);
+    input.value = String(old);
+    // A part with no size along an axis cannot be seen or grabbed.
+    if (Number.isFinite(value) && value !== old && !(field === "scale" && !value)) {
+      change(setAxis(field, axis, value));
+    }
+  }
+
+  type Drag = { field: Field; axis: number; step: number; x: number; from: number | null; to: number | null };
+  let drag: Drag | null = null;
+
+  function press(event: PointerEvent, field: Field, axis: number, step: number) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    (window.document.activeElement as HTMLElement | null)?.blur();
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    drag = { field, axis, step, x: event.clientX, from: null, to: null };
+    dragging = true;
+  }
+
+  function move(event: PointerEvent) {
+    if (!drag) return;
+    const travel = event.clientX - drag.x;
+    if (drag.from === null && Math.abs(travel) <= 2) return;
+    // Read late: the press may have committed a typed value that is still on its way.
+    drag.from ??= part[drag.field][drag.axis];
+    let to = round(drag.from + travel * drag.step);
+    if (drag.field === "scale") {
+      // As with the gizmo, a drag must not turn the part inside out.
+      const sign = Math.sign(drag.from) || 1;
+      to = sign * Math.max(to * sign, 0.05);
+    }
+    if (to === drag.to) return;
+    drag.to = to;
+    preview(setAxis(drag.field, drag.axis, to));
+  }
+
+  function end(keep: boolean) {
+    if (!drag) return;
+    const { field, axis, from, to } = drag;
+    drag = null;
+    dragging = false;
+    if (from !== null) commit(keep && to !== null && to !== round(from) ? setAxis(field, axis, to!) : null);
+  }
+
+  export function cancel() {
+    end(false);
+  }
+
+  const others = $derived(document.parts.filter((p) => p.material === part.material).length - 1);
+
+  function css(color: Vector) {
+    return `rgb(${color.map((c) => Math.round(c * 255)).join(" ")})`;
+  }
+
+  function hex(color: Vector) {
+    return "#" + color.map((c) => Math.round(c * 255).toString(16).padStart(2, "0")).join("");
+  }
+
+  function fromHex(value: string) {
+    return [1, 3, 5].map((i) => +(parseInt(value.slice(i, i + 2), 16) / 255).toFixed(4));
+  }
+
+  async function rename(input: HTMLInputElement) {
+    const from = input.dataset.part!;
+    const to = input.value.trim();
+    if (to && to !== from) {
+      await change([{ type: "rename_part", name: from, new_name: to }], () => renamed(from, to));
+    }
+    // A refused or empty name leaves the old one.
+    input.value = input.dataset.part!;
+  }
+
+  const recolour = (value: string): Command[] => [
+    { type: "set_material", name: part.material, color: fromHex(value) },
+  ];
+
+  function paint(material: string) {
+    if (material !== part.material) change([{ type: "set_part_material", name: part.name, material }]);
+  }
+
+  function newColour() {
+    const name = freeName("Colour 1", document.materials);
+    change([
+      { type: "duplicate_material", name: part.material, new_name: name },
+      { type: "set_part_material", name: part.name, material: name },
+    ]);
+  }
+
+  function attach(bone: string) {
+    change([{ type: "set_part_bone", name: part.name, bone: bone || null }]);
+  }
+</script>
+
+<h2>Part</h2>
+<div class="actions">
+  <button title="Make a copy beside this part (Ctrl+D)" onclick={duplicate}>Duplicate</button>
+  <button title="Remove this part (Delete)" onclick={remove}>Delete</button>
+</div>
+
+<div class="fields">
+  <label for="part-name" title="What the part is called">Name</label>
+  {#key part.name}
+    <input
+      id="part-name"
+      title="Type a new name and press Enter"
+      data-part={part.name}
+      value={part.name}
+      spellcheck="false"
+      autocomplete="off"
+      onchange={(event) => rename(event.currentTarget)}
+      onkeydown={(event) => event.key === "Enter" && event.currentTarget.blur()}
+    />
+  {/key}
+
+  {#each transform as row (row.field)}
+    <span class="label" title={row.tip}>{row.label}</span>
+    <div class="vector" role="group" aria-label={row.label}>
+      {#each axes as axis, i}
+        <div class="axis">
+          <span
+            class="handle"
+            title="Drag sideways to change {axis}"
+            aria-hidden="true"
+            onpointerdown={(event) => press(event, row.field, i, row.step)}
+            onpointermove={move}
+            onpointerup={() => end(true)}
+            onpointercancel={() => end(false)}>{axis}</span
+          >
+          {#key part.name}
+            <input
+              type="number"
+              step="any"
+              aria-label="{row.label} {axis}"
+              value={round(shown[row.field][i])}
+              onchange={(event) => typed(event.currentTarget, row.field, i)}
+              onkeydown={(event) => event.key === "Enter" && event.currentTarget.blur()}
+            />
+          {/key}
+        </div>
+      {/each}
+    </div>
+  {/each}
+
+  <span class="label" title="The material that paints the part">Colour</span>
+  <div class="swatches" role="group" aria-label="Colours of this project">
+    {#each document.materials as material (material.name)}
+      <button
+        class="swatch"
+        title="Paint with {material.name}"
+        aria-label={material.name}
+        aria-pressed={material.name === part.material}
+        style:background={css(material.color)}
+        onclick={() => paint(material.name)}
+      ></button>
+    {/each}
+  </div>
+  <label class="picker" title="Change the colour itself. Every part painted with it changes.">
+    <input
+      type="color"
+      value={hex(part.color)}
+      oninput={(event) => preview(recolour(event.currentTarget.value))}
+      onchange={(event) => change(recolour(event.currentTarget.value))}
+    />
+    <span>{part.material}</span>
+  </label>
+  {#if others > 0}
+    <p>Changing it also colours {others} other {others === 1 ? "part" : "parts"}.</p>
+  {/if}
+  <button title="Give this part a colour of its own" onclick={newColour}>New colour</button>
+
+  <label for="part-bone" title="The bone that moves the part">Bone</label>
+  <select
+    id="part-bone"
+    title="Choose the bone that moves this part"
+    disabled={!document.bones.length}
+    value={part.bone ?? ""}
+    onchange={(event) => attach(event.currentTarget.value)}
+  >
+    <option value="">Not attached</option>
+    {#each document.bones as bone (bone.name)}
+      <option value={bone.name}>{bone.name}</option>
+    {/each}
+  </select>
+  {#if !document.bones.length}
+    <p>This project has no bones yet.</p>
+  {/if}
+</div>
+
+<style>
+  h2 {
+    margin: 0 8px 8px;
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  .actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    margin: 0 8px 16px;
+  }
+
+  .fields {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0 8px;
+  }
+
+  label:not(.picker),
+  .label {
+    margin-top: 10px;
+    color: var(--muted);
+  }
+
+  p {
+    margin: 0;
+    color: var(--muted);
+    line-height: 1.5;
+  }
+
+  .vector {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  .axis {
+    display: flex;
+    border-radius: 10px;
+    background: var(--raised);
+  }
+
+  .handle {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 16px;
+    border-radius: 10px 0 0 10px;
+    color: var(--muted);
+    cursor: ew-resize;
+    touch-action: none;
+  }
+
+  .handle:hover,
+  .handle:active {
+    background: var(--high);
+    color: var(--text);
+  }
+
+  .axis input {
+    min-width: 0;
+    padding: 0 1px;
+    background: transparent;
+    appearance: textfield;
+  }
+
+  .axis input::-webkit-inner-spin-button {
+    appearance: none;
+  }
+
+  input:not([type="color"]),
+  select {
+    width: 100%;
+  }
+
+  select:disabled {
+    background: transparent;
+    color: #8a8378;
+  }
+
+  .swatches {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .swatch {
+    width: 34px;
+    padding: 0;
+    box-shadow: inset 0 0 0 1px rgb(243 240 234 / 0.25);
+  }
+
+  .swatch:hover:enabled {
+    box-shadow: inset 0 0 0 2px var(--text);
+  }
+
+  .swatch[aria-pressed="true"] {
+    box-shadow:
+      inset 0 0 0 2px var(--accent),
+      inset 0 0 0 4px var(--ground);
+  }
+
+  .picker {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    overflow-wrap: anywhere;
+  }
+
+  input[type="color"] {
+    flex: none;
+    width: 56px;
+    height: 34px;
+    padding: 3px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--raised);
+  }
+
+  input[type="color"]::-webkit-color-swatch-wrapper {
+    padding: 0;
+  }
+
+  input[type="color"]::-webkit-color-swatch {
+    border: 0;
+    border-radius: 8px;
+  }
+</style>

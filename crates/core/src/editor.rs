@@ -46,6 +46,14 @@ impl Editor {
         Ok(())
     }
 
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
     /// Returns false when there is nothing to undo.
     pub fn undo(&mut self) -> bool {
         step(&mut self.project, &mut self.undo, &mut self.redo)

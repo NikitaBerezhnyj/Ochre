@@ -1,19 +1,873 @@
-<main>Ochre</main>
+<script lang="ts">
+  import { invoke } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
+  import { open, save } from "@tauri-apps/plugin-dialog";
+  import { onMount, untrack } from "svelte";
+  import { clamp, keyAt, keyCommand, latest, newClip, sameTime, snap, STEP, turnCommands } from "../lib/animation";
+  import Bones from "../lib/Bones.svelte";
+  import type { Command, Document, Part, Pose, Posed, Vector } from "../lib/document";
+  import Inspector from "../lib/Inspector.svelte";
+  import { addShape, duplicatePart, freeName, shapes } from "../lib/parts";
+  import Timeline from "../lib/Timeline.svelte";
+  import { createViewport, type Tool } from "../lib/viewport";
+
+  let current = $state.raw<Document>({
+    path: null,
+    unsaved: false,
+    canUndo: false,
+    canRedo: false,
+    parts: [],
+    materials: [],
+    bones: [],
+    clips: [],
+  });
+  let animating = $state(false);
+  let clipName = $state<string | null>(null);
+  /** Seconds into the clip. */
+  let time = $state(0);
+  let playing = $state(false);
+  let boneName = $state<string | null>(null);
+  let posed = $state.raw<Posed>({ pose: {}, matrices: [] });
+  /** The pose without any drag in progress. */
+  let settled: Pose = {};
+  let timeline = $state<ReturnType<typeof Timeline>>();
+  let timelineDragging = $state(false);
+  let inspector = $state<ReturnType<typeof Inspector>>();
+  let inspectorDragging = $state(false);
+  /** The parts as the drag in progress would leave them. */
+  let previewed = $state.raw<Part[] | null>(null);
+  let selected = $state<string | null>(null);
+  let tool = $state<Tool>("move");
+  /** Chosen faces of the selected part, for pulling out. */
+  let faces = $state.raw<number[]>([]);
+  let notice = $state<{ text: string; failed: boolean } | null>(null);
+  let busy = false;
+  let stage: HTMLElement;
+  let viewport = $state.raw<ReturnType<typeof createViewport>>();
+
+  const part = $derived(current.parts.find((p) => p.name === selected));
+  const clip = $derived(current.clips.find((c) => c.name === clipName) ?? current.clips[0]);
+  const bone = $derived(current.bones.find((b) => b.name === boneName));
+  const rotation = $derived<Vector>((bone && posed.pose[bone.name]?.rotation) || [0, 0, 0]);
+  const attached = $derived(current.parts.filter((p) => p.bone === bone?.name).map((p) => p.name));
+  const height = $derived.by(() => {
+    let top = 0;
+    for (const p of current.parts) for (let i = 1; i < p.positions.length; i += 3) top = Math.max(top, p.positions[i]);
+    return +(top || 1.6).toFixed(3);
+  });
+  const drawable = $derived(current.parts.some((p) => p.positions.length > 0));
+  const title = $derived(current.path ? fileName(current.path) : "Untitled");
+  const tools: { tool: Tool; label: string; tip: string; hint: string }[] = [
+    { tool: "move", label: "Move", tip: "Move the selected part (1)", hint: "Drag an arrow to move it." },
+    { tool: "turn", label: "Turn", tip: "Turn the selected part (2)", hint: "Drag a ring to turn it." },
+    { tool: "size", label: "Size", tip: "Stretch or shrink the selected part (3)", hint: "Drag a handle to resize it; the middle one keeps its proportions." },
+    { tool: "pull", label: "Pull out", tip: "Pull faces out, or push them in (extrude) (4)", hint: "" },
+  ];
+  const posingHint = $derived(
+    !current.bones.length
+      ? "Add a skeleton on the left."
+      : !clip
+        ? "Press New clip below, then turn the bones."
+        : playing
+          ? "Playing. Press Pause to change the pose."
+          : bone
+            ? `“${bone.name}” is selected. Drag a ring to turn it; a keyframe is kept at the playhead.`
+            : "Click a joint or a part to choose a bone. Drag the timeline to pick a moment.",
+  );
+  const hint = $derived(
+    animating
+      ? posingHint
+      : !current.parts.length
+      ? "Add a shape on the left, or open a project with Ctrl+O."
+      : tool === "pull"
+        ? faces.length
+          ? "Drag a highlighted face to pull it out or push it in. Shift-click adds more faces."
+          : "Click a face of a part to choose it."
+        : part
+          ? `“${part.name}” is selected. ${tools.find((t) => t.tool === tool)!.hint}`
+          : "Click a part to select it. Drag to turn the view, right-drag to move it, scroll to zoom.",
+  );
+
+  const projects = [{ name: "Ochre project", extensions: ["ochre"] }];
+
+  $effect(() => viewport?.show(current.parts));
+  $effect(() => viewport?.select(part, tool === "pull" ? faces : [], tool));
+  $effect(() =>
+    viewport?.setRig(
+      animating
+        ? { bones: current.bones, matrices: posed.matrices, selected: boneName, rotation, posable: !!clip && !playing }
+        : null,
+    ),
+  );
+  // Whatever the pose depends on has changed.
+  $effect(() => {
+    void [animating, current, clip?.name, time];
+    untrack(refresh);
+  });
+  $effect(() => {
+    if (!playing) return;
+    const { length, loop } = untrack(() => clip!);
+    const from = untrack(() => time);
+    const start = performance.now() - (from < length ? from : 0) * 1000;
+    let frame = requestAnimationFrame(function tick(now) {
+      const seconds = Math.max(now - start, 0) / 1000;
+      if (!loop && seconds >= length) {
+        time = length;
+        playing = false;
+        return;
+      }
+      time = seconds % length;
+      frame = requestAnimationFrame(tick);
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+
+  onMount(() => {
+    const created = createViewport(stage, {
+      pick: choose,
+      pullAxis,
+      preview,
+      commit,
+      pickBone: (name, hit) => {
+        boneName = name;
+        notice =
+          !name && hit ? { text: `“${hit}” is not attached to a bone. Attach it in Model.`, failed: false } : null;
+      },
+      turn: (rotation) => turnCommands(clip!, time, current.bones, settled, { bone: boneName!, rotation }),
+    });
+    viewport = created;
+    run(async () => load(await invoke<Document>("view")));
+    const listening = listen("changed", changedOutside);
+    return () => {
+      listening.then((stop) => stop());
+      created.dispose();
+    };
+  });
+
+  function fileName(path: string) {
+    return path.split(/[\\/]/).pop()!;
+  }
+
+  function choose(name: string | null, face: number | null = null, add = false) {
+    if (tool !== "pull" || face === null) faces = [];
+    else if (name !== selected || !add) faces = [face];
+    else faces = faces.includes(face) ? faces.filter((f) => f !== face) : [...faces, face];
+    selected = name;
+    notice = null;
+  }
+
+  function pickTool(next: Tool) {
+    tool = next;
+    if (next !== "pull") faces = [];
+  }
+
+  async function pullAxis(part: string, faces: number[], face: number) {
+    try {
+      return await invoke<Vector>("pull_axis", { part, faces, face });
+    } catch (error) {
+      notice = { text: String(error), failed: true };
+      return null;
+    }
+  }
+
+  function update(next: Document) {
+    previewed = null;
+    current = next;
+    const kept = next.parts.find((p) => p.name === selected);
+    if (!kept) selected = null;
+    faces = faces.filter((face) => kept?.faces.includes(face));
+    if (!next.bones.some((b) => b.name === boneName)) boneName = null;
+    const shown = next.clips.find((c) => c.name === clipName) ?? next.clips[0];
+    clipName = shown?.name ?? null;
+    if (!shown) time = 0;
+    else if (time > latest(shown) && !keyAt(shown, time)) time = latest(shown);
+  }
+
+  /** Shows what the CLI or MCP changed, but not under a drag, which relies on what it started on. */
+  async function changedOutside() {
+    if (viewport?.dragging() || timelineDragging || inspectorDragging) return void setTimeout(changedOutside, 100);
+    pause();
+    update(await invoke<Document>("view"));
+  }
+
+  /** For a different project, which is looked at afresh. */
+  function load(next: Document) {
+    selected = null;
+    faces = [];
+    boneName = null;
+    clipName = null;
+    time = 0;
+    playing = false;
+    settled = {};
+    posed = { pose: {}, matrices: [] };
+    update(next);
+    viewport?.show(next.parts);
+    viewport?.frame();
+  }
+
+  /** One action at a time, so that a held hotkey cannot stack dialogs. */
+  async function run(action: () => Promise<string | void>) {
+    if (busy) return;
+    busy = true;
+    notice = null;
+    try {
+      const done = await action();
+      if (done) notice = { text: done, failed: false };
+    } catch (error) {
+      notice = { text: String(error), failed: true };
+    } finally {
+      busy = false;
+    }
+  }
+
+  const newProject = () => run(async () => load(await invoke<Document>("new_project")));
+
+  const openProject = () =>
+    run(async () => {
+      const path = await open({ filters: projects });
+      if (path) load(await invoke<Document>("open", { path }));
+    });
+
+  const saveProject = (choosePath = false) =>
+    run(async () => {
+      let path: string | null = null;
+      if (choosePath || !current.path) {
+        path = await save({ filters: projects, defaultPath: current.path ?? "model.ochre" });
+        if (!path) return;
+      }
+      update(await invoke<Document>("save", { path }));
+      return `Saved ${fileName(current.path!)}`;
+    });
+
+  const exportModel = () =>
+    run(async () => {
+      if (!drawable) return;
+      const path = await save({
+        filters: [{ name: "GLB model", extensions: ["glb"] }],
+        defaultPath: (current.path ?? "model.ochre").replace(/\.ochre$/i, "") + ".glb",
+      });
+      if (!path) return;
+      await invoke("export", { path });
+      return `Exported ${fileName(path)}`;
+    });
+
+  const step = (command: "undo" | "redo") =>
+    run(async () => {
+      pause();
+      update(await invoke<Document>(command));
+    });
+
+  /** Applies the commands as one undo step. `then` runs before the new project is looked at. */
+  async function change(commands: Command[], then?: () => void) {
+    pause();
+    previewEnded();
+    notice = null;
+    try {
+      const next = await invoke<Document>("apply", { commands });
+      then?.();
+      update(next);
+    } catch (error) {
+      discard();
+      notice = { text: String(error), failed: true };
+    }
+  }
+
+  /** Ends a drag; null means that nothing changed. */
+  function commit(commands: Command[] | null) {
+    if (commands) return void change(commands);
+    previewEnded();
+    discard();
+  }
+
+  /** Forgets what a preview showed. */
+  function discard() {
+    previewed = null;
+    viewport?.restore(current.parts);
+    refresh();
+  }
+
+  /** The commands of the drag in progress. */
+  let draft: Command[] | null = null;
+  let stale = false;
+  let asking = false;
+  let generation = 0;
+
+  /** Asks for what should be on screen. Only the latest is worth asking for. */
+  async function refresh() {
+    stale = true;
+    if (asking) return;
+    asking = true;
+    while (stale) {
+      stale = false;
+      const asked = generation;
+      const commands = draft;
+      try {
+        if (animating) {
+          const next = await invoke<Posed>("pose", { commands: commands ?? [], clip: clip?.name ?? null, time });
+          if (asked !== generation) continue;
+          posed = next;
+          if (!commands) settled = next.pose;
+        } else if (commands) {
+          const parts = await invoke<Part[]>("preview", { commands });
+          if (asked !== generation) continue;
+          previewed = parts;
+          viewport?.show(parts);
+          viewport?.follow(parts.find((p) => p.name === selected));
+        }
+        if (commands) notice = null;
+      } catch (error) {
+        if (asked === generation) notice = { text: String(error), failed: true };
+      }
+    }
+    asking = false;
+  }
+
+  /** Shows what the commands would do. */
+  function preview(commands: Command[]) {
+    pause();
+    draft = commands;
+    refresh();
+  }
+
+  /** A preview that answers after this is out of date. */
+  function previewEnded() {
+    generation++;
+    draft = null;
+  }
+
+  function setMode(next: boolean) {
+    pause();
+    animating = next;
+    notice = null;
+  }
+
+  function seek(to: number) {
+    playing = false;
+    time = to;
+  }
+
+  function pause() {
+    if (!playing) return;
+    playing = false;
+    time = clamp(time, clip!);
+  }
+
+  function togglePlay() {
+    if (playing) pause();
+    else if (clip) playing = true;
+  }
+
+  function chooseClip(name: string) {
+    playing = false;
+    clipName = name;
+    const next = current.clips.find((c) => c.name === name);
+    if (next) time = clamp(time, next);
+  }
+
+  function createClip() {
+    const name = freeName("Clip 1", current.clips);
+    change(newClip(name, current.bones), () => {
+      clipName = name;
+      time = 0;
+    });
+  }
+
+  function addKey() {
+    if (clip && !playing && !keyAt(clip, time)) change([keyCommand(clip, time, current.bones, settled)]);
+  }
+
+  function removeKey() {
+    const key = clip && !playing ? keyAt(clip, time) : undefined;
+    if (key) change([{ type: "delete_keyframe", clip: clip.name, time: key.time }]);
+  }
+
+  function straighten() {
+    if (!clip || !bone) return;
+    const turned = { bone: bone.name, rotation: [0, 0, 0] as Vector };
+    change(turnCommands(clip, time, current.bones, settled, turned));
+  }
+
+  function renamed(from: string, to: string) {
+    if (selected === from) selected = to;
+  }
+
+  function add(shape: (typeof shapes)[number]) {
+    const made = addShape(current, shape, part);
+    change(made.commands, () => choose(made.name));
+  }
+
+  function duplicate() {
+    if (!part) return;
+    const made = duplicatePart(current, part);
+    change(made.commands, () => choose(made.name));
+  }
+
+  function remove() {
+    if (part) change([{ type: "delete_part", name: part.name }]);
+  }
+
+  function hotkey(event: KeyboardEvent) {
+    // Nothing else may change the project under a drag.
+    if (viewport?.dragging() || timelineDragging || inspectorDragging) {
+      event.preventDefault();
+      if (event.code !== "Escape") return;
+      if (timelineDragging) timeline?.cancel();
+      else if (inspectorDragging) inspector?.cancel();
+      else viewport?.cancel();
+      return;
+    }
+    // A text field keeps its own Delete, Esc and undo.
+    const typing =
+      event.target instanceof HTMLInputElement && !["color", "checkbox"].includes(event.target.type);
+    if (typing && !["KeyS", "KeyO", "KeyN"].includes(event.code)) return;
+    if (animating && !event.ctrlKey && !(event.target instanceof HTMLSelectElement)) {
+      const to = (seconds: number) => clip && seek(clamp(seconds, clip));
+      const action = {
+        Space: togglePlay,
+        KeyK: addKey,
+        Delete: removeKey,
+        Escape: () => (boneName = null),
+        ArrowLeft: () => to(snap(time) - STEP),
+        ArrowRight: () => to(sameTime(time, snap(time)) ? time + STEP : snap(time)),
+      }[event.code];
+      if (action) {
+        // Space would also press the button that has the focus.
+        event.preventDefault();
+        action();
+      }
+      return;
+    }
+    if (animating && event.code === "KeyD") return void event.preventDefault();
+    if (event.code === "Escape") {
+      if (faces.length) faces = [];
+      else choose(null);
+      return;
+    }
+    // With faces chosen, Delete would be expected to remove those, not the part.
+    if (event.code === "Delete") return void (faces.length || remove());
+    const picked = tools[["Digit1", "Digit2", "Digit3", "Digit4"].indexOf(event.code)];
+    if (picked && !event.ctrlKey) return void pickTool(picked.tool);
+    if (!event.ctrlKey || event.altKey) return;
+    // `code` names the physical key, so these work in any keyboard language.
+    const action = {
+      KeyD: duplicate,
+      KeyN: newProject,
+      KeyO: openProject,
+      KeyS: () => saveProject(event.shiftKey),
+      KeyZ: () => step(event.shiftKey ? "redo" : "undo"),
+      KeyY: () => step("redo"),
+    }[event.code];
+    if (!action) return;
+    event.preventDefault();
+    action();
+  }
+
+  function css(color: [number, number, number]) {
+    return `rgb(${color.map((c) => Math.round(c * 255)).join(" ")})`;
+  }
+</script>
+
+<svelte:window onkeydown={hotkey} />
+
+<div class={["app", { animating }]}>
+  <header class="card">
+    <button title="Start an empty project (Ctrl+N)" onclick={newProject}>New</button>
+    <button title="Open a project (Ctrl+O)" onclick={openProject}>Open</button>
+    <button title="Save the project (Ctrl+S, or Ctrl+Shift+S to choose another file)" onclick={() => saveProject()}>
+      Save
+    </button>
+    <button title="Make a GLB file for a game engine" disabled={!drawable} onclick={exportModel}>Export</button>
+    <span class="gap"></span>
+    <div class="modes" role="group" aria-label="Mode">
+      <button title="Shape and colour the parts" aria-pressed={!animating} onclick={() => setMode(false)}>Model</button>
+      <button title="Pose the bones and make them move" aria-pressed={animating} onclick={() => setMode(true)}>
+        Animate
+      </button>
+    </div>
+    <span class="gap"></span>
+    <button title="Take back the last change (Ctrl+Z)" disabled={!current.canUndo} onclick={() => step("undo")}>
+      Undo
+    </button>
+    <button title="Bring the change back (Ctrl+Y)" disabled={!current.canRedo} onclick={() => step("redo")}>
+      Redo
+    </button>
+    <h1 title={current.path ?? "Not saved to a file yet"}>
+      {title}{#if current.unsaved}<span class="unsaved">, unsaved changes</span>{/if}
+    </h1>
+  </header>
+
+  <nav class="card" aria-label={animating ? "Bones" : "Parts"}>
+    {#if animating}
+      <Bones bones={current.bones} selected={boneName} {height} choose={(name) => (boneName = name)} {change} />
+    {:else}
+    <h2>Add</h2>
+    <div class="shapes">
+      {#each shapes as shape (shape.command)}
+        <button title={shape.tip} onclick={() => add(shape)}>{shape.label}</button>
+      {/each}
+    </div>
+    <h2>Parts</h2>
+    {#if current.parts.length}
+      <ul>
+        {#each current.parts as p (p.name)}
+          <li>
+            <button
+              class="part"
+              aria-pressed={p.name === selected}
+              title="Select {p.name}"
+              onclick={() => choose(p.name)}
+            >
+              <span class="swatch" style:background={css(p.color)}></span>
+              <span class="name">{p.name}</span>
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {:else}
+      <p>No parts yet.</p>
+    {/if}
+    {/if}
+  </nav>
+
+  <main class="card" bind:this={stage}>
+    {#if !animating}
+      <div class="tools" role="toolbar" aria-label="Tools">
+        {#each tools as t (t.tool)}
+          <button title={t.tip} aria-pressed={tool === t.tool} onclick={() => pickTool(t.tool)}>{t.label}</button>
+        {/each}
+      </div>
+    {/if}
+    {#if !current.parts.length}
+      <p class="empty">Add a shape, or ask your AI to make one</p>
+    {/if}
+  </main>
+
+  <aside class="card" aria-label="Selection">
+    {#if animating}
+      {#if bone}
+        <h2>{bone.name}</h2>
+        <p class="turns">
+          {#each ["X", "Y", "Z"] as axis, i}
+            <span>Turn {axis}: {+rotation[i].toFixed(1)}°</span>
+          {/each}
+        </p>
+        <p>{attached.length ? `Moves ${attached.join(", ")}.` : "No part is attached. Attach one in Model."}</p>
+        <button
+          class="straighten"
+          title="Put this bone back to rest at the playhead"
+          disabled={!clip || playing || rotation.every((angle) => !angle)}
+          onclick={straighten}
+        >
+          Straighten
+        </button>
+      {:else}
+        <p>Select a bone to see how far it is turned.</p>
+      {/if}
+    {:else if part}
+      <Inspector
+        bind:this={inspector}
+        bind:dragging={inspectorDragging}
+        document={current}
+        {part}
+        shown={previewed?.find((p) => p.name === selected) ?? part}
+        {change}
+        {preview}
+        {commit}
+        {renamed}
+        {duplicate}
+        {remove}
+      />
+    {:else}
+      <p>Select a part to change its name, transform, colour and bone.</p>
+    {/if}
+  </aside>
+
+  {#if animating}
+    <section class="card timeline" aria-label="Timeline">
+      <Timeline
+        bind:this={timeline}
+        bind:dragging={timelineDragging}
+        clips={current.clips}
+        {clip}
+        {time}
+        {playing}
+        bones={current.bones.length > 0}
+        choose={chooseClip}
+        create={createClip}
+        {change}
+        {seek}
+        play={togglePlay}
+        {addKey}
+        {removeKey}
+      />
+    </section>
+  {/if}
+
+  <footer role="status" class={{ failed: notice?.failed }}>{notice?.text ?? hint}</footer>
+</div>
 
 <style>
+  :global(:root) {
+    --ground: #070605;
+    --surface: #100e0b;
+    --raised: #1a1712;
+    --high: #2a251d;
+    --text: #f3f0ea;
+    --muted: #aca59a;
+    --accent: #d0902f;
+    --error: #e5604d;
+    color-scheme: dark;
+    scrollbar-color: var(--high) transparent;
+  }
+
   :global(body) {
     margin: 0;
-    background: #070605;
-    color: #f3f0ea;
+    overflow: hidden;
+    background: var(--ground);
+    color: var(--text);
     font:
-      13px "Segoe UI Variable",
+      13px "Segoe UI Variable Text",
+      "Segoe UI Variable",
       "Segoe UI",
       sans-serif;
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+  }
+
+  :global(::selection) {
+    background: var(--high);
+  }
+
+  .app {
+    display: grid;
+    grid-template-columns: 232px minmax(0, 1fr) 256px;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    gap: 8px;
+    height: 100vh;
+    box-sizing: border-box;
+    padding: 8px 8px 0;
+  }
+
+  .card {
+    border-radius: 14px;
+    background: var(--surface);
+  }
+
+  .app.animating {
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+  }
+
+  .timeline {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px;
+  }
+
+  .modes {
+    display: flex;
+    gap: 4px;
+  }
+
+  .turns {
+    display: grid;
+  }
+
+  .straighten {
+    margin: 0 8px;
+  }
+
+  :global(input:not([type="color"], [type="checkbox"])),
+  :global(select) {
+    box-sizing: border-box;
+    min-height: 34px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--raised);
+    color: inherit;
+    font: inherit;
+    user-select: text;
+  }
+
+  :global(input:focus-visible),
+  :global(select:focus-visible) {
+    outline: 2px solid var(--text);
+    outline-offset: -2px;
+  }
+
+  header {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px;
+  }
+
+  .gap {
+    width: 16px;
+  }
+
+  h1 {
+    margin: 0 10px 0 auto;
+    overflow: hidden;
+    font-size: 13px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .unsaved {
+    color: var(--muted);
+    font-weight: 400;
+  }
+
+  :global(button) {
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--raised);
+    color: inherit;
+    font: inherit;
+  }
+
+  :global(button:hover:enabled) {
+    background: var(--high);
+  }
+
+  :global(button:active:enabled) {
+    background: #383126;
+  }
+
+  :global(button:disabled) {
+    background: transparent;
+    color: #6f695f;
+  }
+
+  :global(button:focus-visible) {
+    outline: 2px solid var(--text);
+    outline-offset: -2px;
+  }
+
+  nav,
+  aside {
+    overflow-y: auto;
+    padding: 12px 8px;
+  }
+
+  h2 {
+    margin: 0 8px 8px;
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  nav p,
+  aside p {
+    margin: 0 8px;
+    color: var(--muted);
+    line-height: 1.5;
+  }
+
+  aside p {
+    margin-bottom: 10px;
+  }
+
+  .shapes {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    margin: 0 8px 16px;
+  }
+
+  ul {
+    display: grid;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .part {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 0 10px;
+    background: transparent;
+    text-align: left;
+  }
+
+  .tools {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    z-index: 1;
+    display: flex;
+    gap: 4px;
+  }
+
+  .modes button[aria-pressed="true"],
+  .tools button[aria-pressed="true"],
+  .part[aria-pressed="true"],
+  .part[aria-pressed="true"]:hover {
+    background: var(--high);
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+
+  .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .swatch {
+    display: inline-block;
+    flex: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 4px;
+    box-shadow: inset 0 0 0 1px rgb(243 240 234 / 0.25);
+    vertical-align: -2px;
   }
 
   main {
-    display: grid;
-    place-content: center;
-    height: 100vh;
+    position: relative;
+    overflow: hidden;
+  }
+
+  main :global(canvas) {
+    position: absolute;
+    inset: 0;
+    display: block;
+    touch-action: none;
+  }
+
+  .empty {
+    position: absolute;
+    inset: 45% 24px auto;
+    z-index: 1;
+    margin: 0;
+    color: var(--muted);
+    font-size: 15px;
+    text-align: center;
+    pointer-events: none;
+  }
+
+  footer {
+    grid-column: 1 / -1;
+    padding: 0 8px 8px;
+    overflow: hidden;
+    color: var(--muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  footer.failed {
+    color: var(--error);
+    user-select: text;
+    white-space: normal;
   }
 </style>

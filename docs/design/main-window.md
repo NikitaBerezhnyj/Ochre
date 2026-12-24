@@ -12,7 +12,7 @@ A calm workbench: the model is the largest thing on screen. Modern and rounded, 
 - Top bar: Open, Save, Export, Undo, Redo, and a Model / Animate switch.
 - Left: shapes to add, then the parts list (in Animate, the bone list).
 - Centre: the viewport with orbit, pan, zoom, floor grid and Move / Turn / Size tools.
-- Right: properties of the selection (name, position, colour, bone).
+- Right: properties of the selection (name, transform, colour, bone). Transform is Position, Rotation (degrees) and Scale, each with X, Y, Z fields: type a value, or drag the axis letter sideways. One edit or drag is one undo step, and the fields follow gizmo drags and outside changes.
 - Bottom, Animate only: clip picker, play, loop, timeline with keyframes.
 - Status line with a one-sentence hint about what can be done now.
 - Empty project: the centre says "Add a shape, or ask your AI to make one".
