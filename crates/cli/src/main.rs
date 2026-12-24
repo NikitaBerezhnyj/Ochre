@@ -257,6 +257,11 @@ fn apply(file: &Path, value: Value) -> Result<(usize, bool), Error> {
         }
         value => (vec![command(value)?], false),
     };
+    let mut commands = commands;
+    // Read here, as paths are meant from where this process runs, not the app.
+    for command in &mut commands {
+        command.read_file(|path| std::fs::read(path))?;
+    }
     if open_in_app(file, &commands)?.is_some() {
         return Ok((commands.len(), true));
     }

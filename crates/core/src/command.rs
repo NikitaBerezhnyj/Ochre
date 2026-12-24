@@ -312,6 +312,7 @@ pub enum Command {
         rotation: Option<f32>,
         face: Option<u32>,
     },
+    /// Takes a sticker off its part.
     DeleteSticker {
         name: String,
         sticker: String,
