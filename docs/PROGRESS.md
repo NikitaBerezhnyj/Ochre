@@ -16,3 +16,8 @@ Facts for later sessions that the code does not show.
 - The rings of the Turn gizmo (three.js) turn by sideways pointer travel, not by going round the ring, so a scripted drag along the ring barely turns anything.
 - Stopping the `tauri dev` task can leave `ochre-app.exe` running with the debugging port open; end it by process id.
 - A running window writes `%LOCALAPPDATA%\Ochre\link-<port>.json`, and `ochre` then changes its open file in memory, not on disk. A test or script that means the file must not have it open in a window; setting `LOCALAPPDATA` on the `ochre` process hides running windows from it.
+- `npm --prefix app run bundle` builds the installer. The `ochre.exe` sidecar is configured in `tauri.release.conf.json` only, because `tauri-build` would otherwise fail every `cargo build` while the sidecar file is missing.
+- The installer's folder is `%LOCALAPPDATA%\Ochre`, the same one the link discovery files go into.
+- Memory of the release app on 2026-12-24 (private working set, character of 19 parts, window visible, WebView2 debugging port on except for the empty window): empty 109 MB, character open 113 MB, walk playing 228 MB after 1 min and 256 MB after 5 min (renderer 126 to 133 MB, WebView2 browser process 31 to 44 MB); `ochre.exe mcp` 2 MB. Accepted as it is. Longer playback was not measured.
+- This machine has no `Win32_PerfRawData_PerfProc_Process` WMI class; read the private working set with `K32GetProcessMemoryInfo` (`PROCESS_MEMORY_COUNTERS_EX2`).
+- To run a second window next to the user's (their `tauri dev`), give it its own `WEBVIEW2_USER_DATA_FOLDER`, or it joins the running WebView2 processes and ignores the debugging port.
