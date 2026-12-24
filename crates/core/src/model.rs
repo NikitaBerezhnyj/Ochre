@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::skin::MAX_BONES;
-use crate::{Error, Pose, Weights};
+use crate::{Error, Pose, Stroke, Weights, paint};
 
 const VERSION: u32 = 1;
 
@@ -48,6 +48,8 @@ pub struct Part {
     pub faces: Vec<Face>,
     /// Ids of deleted faces are never given out again.
     pub next_face_id: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paint: Vec<Stroke>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -216,6 +218,7 @@ impl Project {
             finite(&what, part.vertices.iter().flatten())?;
             validate_faces(part)?;
             validate_weights(part, &bones)?;
+            paint::validate(part)?;
         }
 
         for bone in &self.skeleton {

@@ -5,20 +5,21 @@ use crate::clips;
 use crate::loop_cut;
 use crate::mesh_ops;
 use crate::model::unknown;
+use crate::paint;
 use crate::shapes::{self, Mesh};
 use crate::skeleton;
 use crate::skin;
 use crate::subdivide;
 use crate::{
     Bone, Clip, CutEdge, Easing, Error, Face, Faces, Keyframe, Material, Part, Pose, Preset,
-    Project, Transform,
+    Project, Stroke, Transform,
 };
 
 /// One change to a project. Materials, parts, bones and clips are referred to by name.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
-    /// A colour that parts are painted with.
+    /// A colour and surface finish that parts are made of.
     AddMaterial {
         name: String,
         /// sRGB, each channel from 0 to 1.
@@ -140,7 +141,7 @@ pub enum Command {
         rotation: Option<[f32; 3]>,
         scale: Option<[f32; 3]>,
     },
-    /// Paints a part with another material.
+    /// Gives a part another material. Paint on the part stays.
     SetPartMaterial { name: String, material: String },
     /// Shades a part as a rounded surface or as flat faces; its shape does not change.
     /// Edges where two faces meet at more than `sharp_angle` degrees stay sharp; left
@@ -206,6 +207,31 @@ pub enum Command {
         faces: Faces,
         amount: f32,
     },
+    /// Paints faces of a part in one colour, over the paint already there; leave out
+    /// `faces` to cover the whole part, faces added later included.
+    PaintFill {
+        name: String,
+        /// sRGB, each channel from 0 to 1.
+        color: [f32; 3],
+        faces: Option<Faces>,
+    },
+    /// Paints with a round brush: one point is a dab, several are joined into a line.
+    /// Points and `radius` are in the part's own axes and units, like the face centres
+    /// that inspect lists, and everything within `radius` of the line is painted, on
+    /// whichever face. Paint stays at its place when the mesh is edited.
+    PaintBrush {
+        name: String,
+        /// sRGB, each channel from 0 to 1.
+        color: [f32; 3],
+        points: Vec<[f32; 3]>,
+        radius: f32,
+        /// The part of the radius, from 0 to 1, over which the colour fades out; 0 gives a
+        /// crisp edge.
+        #[serde(default)]
+        softness: f32,
+    },
+    /// Removes paint so that the material shows again: all of it, or only on `faces`.
+    ClearPaint { name: String, faces: Option<Faces> },
     /// Adds a mirror image of a part on the other side of the model's X = 0 plane,
     /// with the same face ids. A `_L` or `_R` bone is swapped for its counterpart.
     MirrorPart { name: String, new_name: String },
@@ -515,10 +541,39 @@ impl Command {
                 faces,
                 amount,
             } => mesh_ops::inset_faces(part(project, &name)?, &faces, amount)?,
+            Self::PaintFill { name, color, faces } => {
+                let part = part(project, &name)?;
+                let faces = faces.map(|f| mesh_ops::face_ids(part, &f)).transpose()?;
+                let color = Some(color);
+                part.paint.push(Stroke::Fill { faces, color });
+            }
+            Self::PaintBrush {
+                name,
+                color,
+                points,
+                radius,
+                softness,
+            } => part(project, &name)?.paint.push(Stroke::Brush {
+                points,
+                radius,
+                softness,
+                color,
+            }),
+            Self::ClearPaint { name, faces } => {
+                let part = part(project, &name)?;
+                match faces {
+                    None => part.paint.clear(),
+                    Some(faces) => {
+                        let faces = Some(mesh_ops::face_ids(part, &faces)?);
+                        part.paint.push(Stroke::Fill { faces, color: None });
+                    }
+                }
+            }
             Self::MirrorPart { name, new_name } => {
                 let mut copy = part(project, &name)?.clone();
                 copy.name = new_name;
                 mesh_ops::mirror(&mut copy);
+                paint::mirror(&mut copy.paint);
                 let mirrored = |bone: String| {
                     skeleton::other_side(&bone)
                         .filter(|other| project.skeleton.iter().any(|b| &b.name == other))
@@ -655,6 +710,7 @@ fn push_part(
         vertices,
         next_face_id: faces.len() as u32,
         faces,
+        paint: Vec::new(),
     });
 }
 

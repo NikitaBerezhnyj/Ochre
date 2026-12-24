@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::mesh_ops::{edges, is_convex, points, push_face, sub, unit};
+use crate::mesh_ops::{edges, is_convex, points, push_piece, sub, unit};
 use crate::subdivide::MAX_FACES;
 use crate::{Error, Part, skin};
 
@@ -115,7 +115,7 @@ pub(crate) fn loop_cut(part: &mut Part, edge: &CutEdge, cuts: usize) -> Result<(
             if i == 0 {
                 part.faces[step.face].vertices = quad;
             } else {
-                push_face(part, quad);
+                push_piece(part, step.face, quad);
             }
         }
     }
