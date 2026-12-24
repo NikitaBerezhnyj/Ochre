@@ -303,3 +303,19 @@ fn many_faces_and_faces_without_area_still_bake() {
     };
     assert!(inside("ball") && inside("flat"));
 }
+
+#[test]
+fn a_small_dab_survives_cutting_the_part_into_many_faces() {
+    let mut editor = boxed();
+    let dab = [0.03125, 0.03125, 1.0];
+    apply(&mut editor, brush(json!([dab]), 0.03, 0.0));
+    expect(editor.project(), dab, RED);
+    for _ in 0..5 {
+        apply(
+            &mut editor,
+            json!({"type": "subdivide_part", "name": "box", "flat": true}),
+        );
+    }
+    expect(editor.project(), dab, RED);
+    expect(editor.project(), [0.1, 0.1, 1.0], GREY);
+}

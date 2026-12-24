@@ -84,8 +84,11 @@ impl Project {
     }
 }
 
-/// The smallest texture, grown only for parts with very many faces.
-const SIZE: u32 = 512;
+/// The smallest and, short of faces not fitting at all, the largest side of a texture.
+const SIZES: (u32, u32) = (512, 2048);
+
+/// The pixels each face should get, or one cut into many would be left with little but gutter.
+const PER_FACE: usize = 144;
 
 /// Pixels around each face that carry its paint on, so that blending never picks up
 /// a neighbour on the image.
@@ -182,7 +185,10 @@ struct Cell {
 
 /// The size of the image, the pixels per metre and a cell for each extent.
 fn pack(extents: &[[f32; 2]]) -> (u32, f32, Vec<Cell>) {
-    let mut size = SIZE;
+    let (mut size, largest) = SIZES;
+    while size < largest && ((size * size) as usize) < extents.len() * PER_FACE {
+        size *= 2;
+    }
     while shelves(extents, 0.0, size).is_none() {
         size *= 2;
     }
