@@ -79,6 +79,11 @@
     notice = null;
   }
 
+  function pickTool(next: Tool) {
+    tool = next;
+    if (next !== "pull") faces = [];
+  }
+
   async function pullAxis(part: string, faces: number[], face: number) {
     try {
       return await invoke<Vector>("pull_axis", { part, faces, face });
@@ -204,13 +209,13 @@
 
   function add(shape: (typeof shapes)[number]) {
     const made = addShape(current, shape, part);
-    change(made.commands, () => (selected = made.name));
+    change(made.commands, () => choose(made.name));
   }
 
   function duplicate() {
     if (!part) return;
     const made = duplicatePart(current, part);
-    change(made.commands, () => (selected = made.name));
+    change(made.commands, () => choose(made.name));
   }
 
   function remove() {
@@ -235,7 +240,7 @@
     // With faces chosen, Delete would be expected to remove those, not the part.
     if (event.code === "Delete") return void (faces.length || remove());
     const picked = tools[["Digit1", "Digit2", "Digit3", "Digit4"].indexOf(event.code)];
-    if (picked && !event.ctrlKey) return void (tool = picked.tool);
+    if (picked && !event.ctrlKey) return void pickTool(picked.tool);
     if (!event.ctrlKey || event.altKey) return;
     // `code` names the physical key, so these work in any keyboard language.
     const action = {
@@ -310,7 +315,7 @@
   <main class="card" bind:this={stage}>
     <div class="tools" role="toolbar" aria-label="Tools">
       {#each tools as t (t.tool)}
-        <button title={t.tip} aria-pressed={tool === t.tool} onclick={() => (tool = t.tool)}>{t.label}</button>
+        <button title={t.tip} aria-pressed={tool === t.tool} onclick={() => pickTool(t.tool)}>{t.label}</button>
       {/each}
     </div>
     {#if !current.parts.length}
