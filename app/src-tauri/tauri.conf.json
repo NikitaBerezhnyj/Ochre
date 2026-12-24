@@ -10,7 +10,7 @@
     "frontendDist": "../build"
   },
   "app": {
-    "windows": [{ "title": "Ochre", "width": 1440, "height": 900 }],
+    "windows": [{ "title": "Ochre", "width": 1440, "height": 900, "maximized": true }],
     "security": { "csp": null }
   },
   "bundle": {
