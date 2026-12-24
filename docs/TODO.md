@@ -79,7 +79,7 @@
   - Do: the Animate view: bone list, rotate gizmo on bones, clip picker, timeline with adding, moving and deleting keyframes, play, loop, mirror pose.
   - Done when: a wave clip can be made with the mouse alone; verified in the running app.
 
-- [ ] feat: connect the running app to the CLI and MCP
+- [x] feat: connect the running app to the CLI and MCP
   - Do: `ochre-link` as in docs/SPEC.md and docs/adr/0001. The app serves the open project; CLI and MCP send commands to it when the file is the open one, else edit the file. A wrong token is refused.
   - Done when: a command applied through the link changes the served project and can be undone; verified live in the app.
   - Check: `cargo test -p ochre-link --test link`

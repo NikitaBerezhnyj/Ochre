@@ -15,6 +15,8 @@ claude mcp add ochre -- "C:/path/to/Ochre/target/release/ochre.exe" mcp
 
 Then ask for a model and say where to save the `.ochre` file.
 
+While the window has that file open, changes from the AI or the CLI appear there as they happen and can be undone. They reach the file when you save it in the window.
+
 ## Build
 
 Needs Rust, Node.js 22.17 or newer and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/).

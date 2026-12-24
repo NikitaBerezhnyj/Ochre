@@ -15,3 +15,4 @@ Facts for later sessions that the code does not show.
 - Over CDP, `Input.dispatchMouseEvent` drives the gizmos and face pulling; the native colour picker and select lists do not open that way, so set the value and dispatch `input`/`change`. Reloading a non-empty project frames the camera on its bounds, which moves every screen point.
 - The rings of the Turn gizmo (three.js) turn by sideways pointer travel, not by going round the ring, so a scripted drag along the ring barely turns anything.
 - Stopping the `tauri dev` task can leave `ochre-app.exe` running with the debugging port open; end it by process id.
+- A running window writes `%LOCALAPPDATA%\Ochre\link-<port>.json`, and `ochre` then changes its open file in memory, not on disk. A test or script that means the file must not have it open in a window; setting `LOCALAPPDATA` on the `ochre` process hides running windows from it.
