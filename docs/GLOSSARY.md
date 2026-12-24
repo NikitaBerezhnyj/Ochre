@@ -12,6 +12,10 @@ _Avoid_: scene, file
 A named piece of the model with its own shape and material.
 _Avoid_: object, mesh, node
 
+**Group**:
+Parts that carry one label and are selected and moved together. Groups do not nest.
+_Avoid_: folder, collection, assembly
+
 **Face**:
 A flat polygon of a part.
 _Avoid_: polygon, triangle

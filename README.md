@@ -15,7 +15,8 @@ Ochre is the first editor of the Mordant family. It runs on Windows and Linux.
 ## Features
 
 - Models from simple shapes: boxes, tubes, balls, capsules, cones, planes and turned profiles, with pulling out, insetting, loop cuts, bevel, mirroring, subdividing and smooth shading.
-- Several parts can be selected and moved, turned, resized, duplicated or deleted together.
+- Several parts can be selected, by clicking or with a box, and moved, turned, resized, duplicated or deleted together. Parts can be kept in named groups.
+- A scene can be put together from models made earlier: each arrives as a group, without its skeleton and clips.
 - Skeletons for people and four-legged creatures, with arms and legs that bend smoothly at the joints, and keyframed clips.
 - Painting with a brush or by command, and pictures as stickers or repeating fills, without UV editing.
 - Everything by hand in the window, and by commands from an AI through MCP or from the command line, which can also render images without a window.

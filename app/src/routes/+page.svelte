@@ -777,7 +777,7 @@
               onclick={(event) => choose(p.name, null, event.shiftKey || event.ctrlKey, alone)}
             >
               <span class="swatch" style:background={css(p.color)}></span>
-              <span class="name">{p.name}</span>
+              <span class="name">{alone ? p.name.replace(`${p.group} `, "") : p.name}</span>
             </button>
           {/snippet}
           <ul>
