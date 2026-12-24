@@ -147,6 +147,11 @@
   $effect(() => viewport?.show(current.parts));
   $effect(() => viewport?.select(part, tool === "pull" ? faces : [], tool));
   $effect(() => viewport?.mark(marked));
+  // A part or bone picked in the view may be scrolled out of its list.
+  $effect(() => {
+    void [selected, boneName, animating];
+    document.querySelector('.side nav [aria-pressed="true"]')?.scrollIntoView({ block: "nearest" });
+  });
   $effect(() =>
     viewport?.setRig(
       animating
@@ -958,6 +963,19 @@
   aside {
     flex: 1;
     min-height: 0;
+  }
+
+  nav :global(h2) {
+    position: sticky;
+    top: -12px;
+    z-index: 1;
+    margin: -12px 0 0;
+    padding: 12px 8px 8px;
+    background: var(--surface);
+  }
+
+  nav ul :global(button) {
+    scroll-margin-top: 42px;
   }
 
   /* A bone has little to say, so the bone list gets the room. */
