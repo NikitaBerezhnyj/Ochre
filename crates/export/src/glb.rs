@@ -266,7 +266,8 @@ impl Buffer {
         index
     }
 
-    /// Faces of one material. Corners are not shared between faces, which keeps them flat.
+    /// Faces of one material. Corners are not shared between faces, so that each has the
+    /// normal of its own face where an edge is sharp.
     fn primitive(&mut self, material: usize, faces: &[(usize, Option<u16>, &Surface)]) -> Value {
         let mut positions = Vec::new();
         let mut normals = Vec::new();
@@ -274,9 +275,9 @@ impl Buffer {
         let mut indices = Vec::new();
         for &(_, joint, surface) in faces {
             let first = (positions.len() / 3) as u32;
-            for point in &surface.points {
+            for (point, normal) in surface.points.iter().zip(&surface.normals) {
                 positions.extend(point);
-                normals.extend(surface.normal);
+                normals.extend(normal);
                 joints.extend(joint.map(|j| [j, 0, 0, 0]));
             }
             let corners = surface.triangles.iter().flatten();

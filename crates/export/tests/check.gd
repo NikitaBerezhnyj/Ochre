@@ -79,6 +79,9 @@ func check(scene: Node, expected: Dictionary, exact: bool) -> void:
 	wanted_clips.sort()
 	expect(clips == wanted_clips, "clips: %s" % [clips])
 
+	if expected.has("shading"):
+		check_shading(meshes, expected.shading)
+
 	# What follows needs the bones and clips to be there.
 	if failed:
 		return
@@ -108,6 +111,22 @@ func check(scene: Node, expected: Dictionary, exact: bool) -> void:
 		expect(seen[0] != seen[1], "the pose is the same at two times")
 	scene.free()
 	finished += 1
+
+
+# Every vertex must have the normal exported for a corner at its place.
+func check_shading(meshes: Array, shading: Array) -> void:
+	var wrong := 0
+	for instance: MeshInstance3D in meshes:
+		for s in instance.mesh.get_surface_count():
+			var arrays := instance.mesh.surface_get_arrays(s)
+			var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+			for v in points.size():
+				var found := shading.any(func(pair: Array) -> bool:
+					return points[v].distance_to(vector(pair[0])) < 0.001 and normals[v].dot(vector(pair[1])) > 0.9999)
+				if not found:
+					wrong += 1
+	expect(wrong == 0, "%d vertices have another normal" % wrong)
 
 
 func vector(v: Array) -> Vector3:
