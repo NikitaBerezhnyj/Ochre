@@ -204,7 +204,7 @@
   onMount(() => {
     const created = createViewport(stage, {
       pick: choose,
-      boxed: (names) => (picked = [...picked.filter((p) => !names.includes(p)), ...names]),
+      boxed,
       brush: () => brush,
       painted: (name) => choose(name),
       chose: (next) => (chosen = next),
@@ -273,6 +273,13 @@
     tool = next;
     if (next !== "pull") faces = [];
     if (!many(next)) picked = picked.slice(-1);
+  }
+
+  /** Adds what a box holds; a group only if the box holds all of it. */
+  function boxed(inside: string[]) {
+    const cut = new Set(current.parts.filter((p) => !inside.includes(p.name)).flatMap((p) => p.group ?? []));
+    const names = inside.filter((name) => !cut.has(current.parts.find((p) => p.name === name)?.group ?? ""));
+    picked = [...picked.filter((p) => !names.includes(p)), ...names];
   }
 
   async function pullAxis(part: string, faces: number[], face: number) {
@@ -777,7 +784,7 @@
               onclick={(event) => choose(p.name, null, event.shiftKey || event.ctrlKey, alone)}
             >
               <span class="swatch" style:background={css(p.color)}></span>
-              <span class="name">{alone ? p.name.replace(`${p.group} `, "") : p.name}</span>
+              <span class="name">{alone && p.name.startsWith(`${p.group} `) ? p.name.slice(p.group!.length + 1) : p.name}</span>
             </button>
           {/snippet}
           <ul>

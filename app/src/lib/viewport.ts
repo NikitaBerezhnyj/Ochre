@@ -658,7 +658,7 @@ export function createViewport(container: HTMLElement, events: Events) {
   });
   controls.addEventListener("start", unaim);
   canvas.addEventListener("dblclick", (event) => {
-    if (rig || gizmo.axis !== null) return;
+    if (rig || gizmo.axis !== null || !(tool === "move" || tool === "turn" || tool === "size")) return;
     const hit = hitAt(event);
     if (hit) events.pick(hit.part, hit.face, false, true);
   });
@@ -1002,10 +1002,13 @@ export function createViewport(container: HTMLElement, events: Events) {
     place();
   }
 
-  const dragging = () => gizmo.dragging || !!pull || !!painting;
+  const dragging = () => gizmo.dragging || !!pull || !!painting || !!box;
 
   function cancel() {
-    if (painting) {
+    if (box) {
+      pressed = null;
+      endBox(false);
+    } else if (painting) {
       endPaint(false);
     } else if (pull) {
       pressed = null;
