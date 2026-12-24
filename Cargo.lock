@@ -2163,6 +2163,12 @@ dependencies = [
 [[package]]
 name = "ochre-link"
 version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "ochre-core",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "ochre-render"
