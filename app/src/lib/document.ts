@@ -20,6 +20,12 @@ export type Part = {
   normals: number[];
   /** The face id of each triangle. */
   faces: number[];
+  /** Names the texture of a painted part. */
+  paint: string | null;
+  /** Where each corner is on the texture. */
+  uvs: number[];
+  /** The RGBA pixels of the texture, filled in by `loadPaint`. */
+  image?: Uint8Array;
 };
 
 export type Material = { name: string; color: Vector };

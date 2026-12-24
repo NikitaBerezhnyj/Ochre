@@ -5,8 +5,11 @@
   import { onMount, untrack } from "svelte";
   import { clamp, keyAt, keyCommand, latest, newClip, sameTime, snap, STEP, turnCommands } from "../lib/animation";
   import Bones from "../lib/Bones.svelte";
+  import type { Brush } from "../lib/brush";
   import type { Command, Document, Loop, Part, Pose, Posed, Vector } from "../lib/document";
   import Inspector from "../lib/Inspector.svelte";
+  import { loadPaint } from "../lib/paint";
+  import PaintPanel from "../lib/PaintPanel.svelte";
   import { addShape, duplicatePart, freeName, shapes } from "../lib/parts";
   import Timeline from "../lib/Timeline.svelte";
   import { createViewport, type Tool } from "../lib/viewport";
@@ -40,6 +43,7 @@
   let tool = $state<Tool>("move");
   /** Chosen faces of the selected part, for pulling out. */
   let faces = $state.raw<number[]>([]);
+  let brush = $state.raw<Brush>({ mode: "brush", color: [0.0667, 0.0667, 0.0667], radius: 0.025, softness: 0.2 });
   let notice = $state<{ text: string; failed: boolean } | null>(null);
   let busy = false;
   let stage: HTMLElement;
@@ -63,6 +67,7 @@
     { tool: "size", label: "Size", tip: "Stretch or shrink the selected part (3)", hint: "Drag a handle to resize it; the middle one keeps its proportions." },
     { tool: "pull", label: "Pull out", tip: "Pull faces out, or push them in (extrude) (4)", hint: "" },
     { tool: "cut", label: "Cut", tip: "Add a ring of edges around a part (loop cut) (5)", hint: "" },
+    { tool: "paint", label: "Paint", tip: "Paint on the parts (6)", hint: "" },
   ];
   const posingHint = $derived(
     !current.bones.length
@@ -80,7 +85,9 @@
       ? posingHint
       : !current.parts.length
       ? "Add a shape on the left, or open a project with Ctrl+O."
-      : tool === "cut"
+      : tool === "paint"
+        ? `${brush.mode === "fill" ? "Click a face to colour it" : brush.mode === "erase" ? "Drag on a part to rub its paint off" : "Drag on a part to paint it"}. Drag beside the model to turn the view.`
+        : tool === "cut"
         ? "Point near an edge to see the ring that crosses it, then click to cut there."
         : tool === "pull"
         ? faces.length
@@ -128,6 +135,8 @@
   onMount(() => {
     const created = createViewport(stage, {
       pick: choose,
+      brush: () => brush,
+      painted: (name) => choose(name),
       pullAxis,
       loopAt,
       cut,
@@ -141,13 +150,20 @@
       turn: (rotation) => turnCommands(clip!, time, current.bones, settled, { bone: boneName!, rotation }),
     });
     viewport = created;
-    run(async () => load(await invoke<Document>("view")));
+    run(async () => load(await ask("view")));
     const listening = listen("changed", changedOutside);
     return () => {
       listening.then((stop) => stop());
       created.dispose();
     };
   });
+
+  /** Runs a command that answers with the project, and fetches the paint it names. */
+  async function ask(command: string, args?: Record<string, unknown>) {
+    const next = await invoke<Document>(command, args);
+    await loadPaint(next.parts);
+    return next;
+  }
 
   function fileName(path: string) {
     return path.split(/[\\/]/).pop()!;
@@ -203,7 +219,7 @@
   async function changedOutside() {
     if (viewport?.dragging() || timelineDragging || inspectorDragging) return void setTimeout(changedOutside, 100);
     pause();
-    update(await invoke<Document>("view"));
+    update(await ask("view"));
   }
 
   /** For a different project, which is looked at afresh. */
@@ -236,12 +252,12 @@
     }
   }
 
-  const newProject = () => run(async () => load(await invoke<Document>("new_project")));
+  const newProject = () => run(async () => load(await ask("new_project")));
 
   const openProject = () =>
     run(async () => {
       const path = await open({ filters: projects });
-      if (path) load(await invoke<Document>("open", { path }));
+      if (path) load(await ask("open", { path }));
     });
 
   const saveProject = (choosePath = false) =>
@@ -251,7 +267,7 @@
         path = await save({ filters: projects, defaultPath: current.path ?? "model.ochre" });
         if (!path) return;
       }
-      update(await invoke<Document>("save", { path }));
+      update(await ask("save", { path }));
       return `Saved ${fileName(current.path!)}`;
     });
 
@@ -270,7 +286,7 @@
   const step = (command: "undo" | "redo") =>
     run(async () => {
       pause();
-      update(await invoke<Document>(command));
+      update(await ask(command));
     });
 
   /** Applies the commands as one undo step. `then` runs before the new project is looked at. */
@@ -279,7 +295,7 @@
     previewEnded();
     notice = null;
     try {
-      const next = await invoke<Document>("apply", { commands });
+      const next = await ask("apply", { commands });
       then?.();
       update(next);
     } catch (error) {
@@ -325,6 +341,7 @@
           if (!commands) settled = next.pose;
         } else if (commands) {
           const parts = await invoke<Part[]>("preview", { commands });
+          await loadPaint(parts);
           if (asked !== generation) continue;
           previewed = parts;
           viewport?.show(parts);
@@ -434,7 +451,7 @@
     }
     // A text field keeps its own Delete, Esc and undo.
     const typing =
-      event.target instanceof HTMLInputElement && !["color", "checkbox"].includes(event.target.type);
+      event.target instanceof HTMLInputElement && !["color", "checkbox", "range"].includes(event.target.type);
     if (typing && !["KeyS", "KeyO", "KeyN"].includes(event.code)) return;
     if (animating && !event.ctrlKey && !(event.target instanceof HTMLSelectElement)) {
       const to = (seconds: number) => clip && seek(clamp(seconds, clip));
@@ -459,9 +476,10 @@
       else choose(null);
       return;
     }
-    // With faces chosen, Delete would be expected to remove those, not the part.
-    if (event.code === "Delete") return void (faces.length || remove());
-    const picked = tools[["Digit1", "Digit2", "Digit3", "Digit4", "Digit5"].indexOf(event.code)];
+    // With faces chosen, Delete would be expected to remove those, not the part. While
+    // painting nothing shows which part is chosen.
+    if (event.code === "Delete") return void (faces.length || tool === "paint" || remove());
+    const picked = tools[["Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6"].indexOf(event.code)];
     if (picked && !event.ctrlKey) return void pickTool(picked.tool);
     if (!event.ctrlKey || event.altKey) return;
     // `code` names the physical key, so these work in any keyboard language.
@@ -579,6 +597,8 @@
       {:else}
         <p>Select a bone to see how far it is turned.</p>
       {/if}
+    {:else if tool === "paint"}
+      <PaintPanel bind:brush {part} {change} />
     {:else if part}
       <Inspector
         bind:this={inspector}
@@ -694,7 +714,7 @@
     margin: 0 8px;
   }
 
-  :global(input:not([type="color"], [type="checkbox"])),
+  :global(input:not([type="color"], [type="checkbox"], [type="range"])),
   :global(select) {
     box-sizing: border-box;
     min-height: 34px;
