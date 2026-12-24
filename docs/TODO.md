@@ -139,6 +139,6 @@
 ## chore: release 1.0
 
 - [ ] chore: prepare release 1.0
-  - Do: through MCP only, build a smooth, painted character with bending joints and idle and walk clips, look at the renders, export and load it in Godot; fix every defect that gets in the way. Replace `examples/character.ochre` with it. Set version 1.0.0 everywhere, replace the placeholder app icon with a real one, build the release installer, bring `README.md` up to date.
+  - Do: through MCP only, build a smooth, painted character with bending joints and idle and walk clips, look at the renders, export and load it in Godot; fix every defect that gets in the way. Replace `examples/character.ochre` with it. Set version 1.0.0 everywhere, replace the placeholder app icon with a real one (if `assets/icon/` already holds a finished icon, use it), build the release installer, bring `README.md` up to date.
   - Done when: the installer works and the example passes the Godot assertions.
   - Check: `cargo test --workspace`
