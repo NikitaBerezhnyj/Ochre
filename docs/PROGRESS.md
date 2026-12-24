@@ -24,4 +24,4 @@ Facts for later sessions that the code does not show.
 - Godot's editor import compresses meshes (positions are quantised, and normals bend badly when the GLB has no tangents or UVs); loading with `GLTFDocument` does not, so check vertex data on both.
 - Paint bakes anew on each call. The window caches each part's texture in `Document` and fetches the pixels apart from the part data; `ochre-core` is built with optimisation in dev builds because a brush drag bakes on every step.
 - Pictures, like all paint, live in part space, so a stretched part (non-uniform scale) stretches its stickers and tiles.
-- Over CDP, a painted change takes a few seconds to show in a dev build; wait before reading the DOM or taking a screenshot.
+- A painted change shows with a delay in a dev build (measured: preview about 180 ms, fetching the texture about 530 ms, brush and sticker alike); over CDP wait before reading the DOM or taking a screenshot.
