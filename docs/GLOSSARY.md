@@ -20,6 +20,10 @@ _Avoid_: polygon, triangle
 A named colour and surface finish shared by parts.
 _Avoid_: shader, texture
 
+**Paint**:
+Colour put on a part over its material, as strokes: a fill of faces or a brush.
+_Avoid_: decal, vertex colour
+
 **Skeleton**:
 The tree of bones of a project.
 _Avoid_: rig, armature
