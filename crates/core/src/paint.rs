@@ -83,14 +83,26 @@ impl Texture {
                         })
                 })
                 .collect();
-            let strokes = reaching(&part.paint, surface.face, &places);
-            if strokes.is_empty() {
-                continue;
-            }
-            for (i, &place) in places.iter().enumerate() {
-                let (x, y) = (i as u32 % cell.size[0], i as u32 / cell.size[0]);
-                let at = (cell.at[1] + y) * size + cell.at[0] + x;
-                pixels[at as usize] = bytes(colour(&strokes, base, place));
+            // A tile at a time, so that each pixel is measured against nearby lines only.
+            let [width, height] = cell.size.map(|side| side as usize);
+            for top in (0..height).step_by(TILE) {
+                for left in (0..width).step_by(TILE) {
+                    let tile = (top..height.min(top + TILE))
+                        .flat_map(|y| (left..width.min(left + TILE)).map(move |x| (x, y)));
+                    let marks = reaching(
+                        &part.paint,
+                        surface.face,
+                        tile.clone().map(|(x, y)| places[y * width + x]),
+                    );
+                    if marks.is_empty() {
+                        continue;
+                    }
+                    for (x, y) in tile {
+                        let at =
+                            (cell.at[1] as usize + y) * size as usize + cell.at[0] as usize + x;
+                        pixels[at] = bytes(colour(&marks, base, places[y * width + x]));
+                    }
+                }
             }
         }
         Self { size, pixels, uvs }
@@ -151,6 +163,9 @@ const PER_FACE: usize = 144;
 /// Pixels around each face that carry its paint on, so that blending never picks up
 /// a neighbour on the image.
 const GUTTER: u32 = 2;
+
+/// The side of the squares of pixels that are painted together.
+const TILE: usize = 16;
 
 /// The corners of a face in its own plane, the smallest at (0, 0).
 fn flatten(surface: &Surface) -> Vec<[f32; 2]> {
@@ -257,49 +272,84 @@ fn nearest(
         .unwrap_or((triangles[0], [1.0 / 3.0; 3]))
 }
 
-/// The strokes that can show on a face whose pixels are at `places`.
-fn reaching<'a>(strokes: &'a [Stroke], face: u32, places: &[[f32; 3]]) -> Vec<&'a Stroke> {
+/// A stroke as far as it can show somewhere.
+enum Mark<'a> {
+    Fill(Option<[f32; 3]>),
+    Brush {
+        /// Only the pieces of the line that come near enough.
+        segments: Vec<[&'a [f32; 3]; 2]>,
+        radius: f32,
+        softness: f32,
+        color: Option<[f32; 3]>,
+    },
+}
+
+/// What can show on the pixels of a face that are at `places`.
+fn reaching(
+    strokes: &[Stroke],
+    face: u32,
+    places: impl Iterator<Item = [f32; 3]>,
+) -> Vec<Mark<'_>> {
     let start = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
-    let (low, high) = places.iter().fold(start, |(low, high), p| {
+    let (low, high) = places.fold(start, |(low, high), p| {
         (
             std::array::from_fn(|a| low[a].min(p[a])),
             std::array::from_fn(|a: usize| high[a].max(p[a])),
         )
     });
-    strokes
-        .iter()
-        .filter(|stroke| match stroke {
-            Stroke::Fill { faces, .. } => faces.as_ref().is_none_or(|f| f.contains(&face)),
-            Stroke::Brush { points, radius, .. } => (0..3).all(|a| {
-                points.iter().any(|p| p[a] >= low[a] - radius)
-                    && points.iter().any(|p| p[a] <= high[a] + radius)
-            }),
-        })
-        .collect()
-}
-
-fn colour(strokes: &[&Stroke], base: [f32; 3], place: [f32; 3]) -> [f32; 3] {
-    strokes.iter().fold(base, |under, stroke| match stroke {
-        Stroke::Fill { color, .. } => color.unwrap_or(base),
+    let marks = strokes.iter().filter_map(|stroke| match stroke {
+        Stroke::Fill { faces, color } => faces
+            .as_ref()
+            .is_none_or(|f| f.contains(&face))
+            .then_some(Mark::Fill(*color)),
         Stroke::Brush {
             points,
             radius,
             softness,
             color,
         } => {
-            let cover = coverage(distance(points, place), *radius, *softness);
+            let last = points.len() - 1;
+            let segments: Vec<_> = (0..last.max(1))
+                .map(|i| [&points[i], &points[(i + 1).min(last)]])
+                .filter(|[from, to]| {
+                    (0..3).all(|a| {
+                        from[a].max(to[a]) >= low[a] - radius
+                            && from[a].min(to[a]) <= high[a] + radius
+                    })
+                })
+                .collect();
+            (!segments.is_empty()).then_some(Mark::Brush {
+                segments,
+                radius: *radius,
+                softness: *softness,
+                color: *color,
+            })
+        }
+    });
+    marks.collect()
+}
+
+fn colour(marks: &[Mark], base: [f32; 3], place: [f32; 3]) -> [f32; 3] {
+    marks.iter().fold(base, |under, mark| match mark {
+        Mark::Fill(color) => color.unwrap_or(base),
+        Mark::Brush {
+            segments,
+            radius,
+            softness,
+            color,
+        } => {
+            let cover = coverage(distance(segments, place), *radius, *softness);
             let over = color.unwrap_or(base);
             std::array::from_fn(|a| under[a] + (over[a] - under[a]) * cover)
         }
     })
 }
 
-/// How far a point is from the line through `points`.
-fn distance(points: &[[f32; 3]], p: [f32; 3]) -> f32 {
-    let last = points.len() - 1;
-    let squared = (0..points.len().max(2) - 1)
-        .map(|i| {
-            let (from, to) = (points[i], points[(i + 1).min(last)]);
+/// How far a point is from the nearest of the segments.
+fn distance(segments: &[[&[f32; 3]; 2]], p: [f32; 3]) -> f32 {
+    let squared = segments
+        .iter()
+        .map(|&[&from, &to]| {
             let along = sub(to, from);
             let length = dot(along, along);
             let t = if length > 0.0 {

@@ -125,7 +125,7 @@
   - Done when: painted colours appear at the right places in renders and in Godot, and undo removes one stroke or batch.
   - Check: `cargo test -p ochre-core --test paint`
 
-- [ ] feat: paint with a brush in the window
+- [x] feat: paint with a brush in the window
   - Do: a Paint tool with colour, brush size, softness, fill and erase. One drag is one undo step. The Three.js viewport shows the baked texture.
   - Done when: a face with eyes can be painted on a character with the mouse; verified in the running app.
 
