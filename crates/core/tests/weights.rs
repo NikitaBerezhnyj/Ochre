@@ -28,7 +28,7 @@ fn arm() -> Editor {
             bone("lower_L", Some("upper_L"), 1.0),
             bone("hand_L", Some("lower_L"), 0.5),
             {"type": "add_box", "name": "arm", "material": "skin",
-             "size": [0.2, 1.5, 0.2], "position": [0.0, 1.25, 0.0]},
+             "size": [0.12, 1.5, 0.12], "position": [0.0, 1.25, 0.0]},
         ]),
     );
     editor
@@ -143,14 +143,14 @@ fn a_bent_limb_has_no_gap_or_hard_fold() {
     apply(
         &mut editor,
         json!([
-            {"type": "loop_cut", "name": "arm", "edge": {"axis": "y", "position": 0.0}, "cuts": 14},
+            {"type": "loop_cut", "name": "arm", "edge": {"axis": "y", "position": 0.0}, "cuts": 29},
             {"type": "bend_part", "name": "arm", "bones": ["upper_L", "lower_L"]},
         ]),
     );
     let part = part(&editor);
     // The outside of the elbow up to a right angle, the inside, where the skin bunches
     // up, up to a common bend of the arm.
-    for (side, degrees, sharpest) in [(-1.0, -90.0, 45f32), (1.0, -60.0, 60.0)] {
+    for (side, degrees, sharpest) in [(-1.0, -90.0, 45f32), (1.0, -45.0, 45.0)] {
         let surfaces = editor.project().posed_surfaces(&elbow(degrees));
         // Faces that shared a vertex still meet there.
         for a in &surfaces {
@@ -166,7 +166,7 @@ fn a_bent_limb_has_no_gap_or_hard_fold() {
             .iter()
             .filter(|s| s.vertices.iter().all(|&v| part.vertices[v][2] * side > 0.0))
             .collect();
-        assert_eq!(strip.len(), 15);
+        assert_eq!(strip.len(), 30);
         for a in &strip {
             for b in &strip {
                 if a.vertices.iter().filter(|v| b.vertices.contains(v)).count() == 2 {

@@ -47,7 +47,7 @@ fn normalised(weights: Weights) -> Weights {
 
 /// Gives every vertex of a part weights along a chain of bones. Around each joint of the
 /// chain the weight passes smoothly from the bone above to the bone below, over `blend`
-/// metres, by default the length of the shorter of the two.
+/// metres, by default half the shorter of the two.
 pub(crate) fn bend(
     project: &mut Project,
     name: &str,
@@ -115,7 +115,7 @@ pub(crate) fn bend(
                 bones[joint]
             )));
         }
-        let width = blend.unwrap_or(shorter);
+        let width = blend.unwrap_or(shorter / 2.0);
         let beyond: Vec<f32> = points
             .iter()
             .map(|&p| dot(sub(p, chain[joint]), across) / width)

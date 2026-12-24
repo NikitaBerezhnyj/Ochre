@@ -156,7 +156,7 @@ pub enum Command {
     /// Makes one continuous part, such as an arm or a leg, bend smoothly at joints:
     /// `bones` is a chain from the top down, such as ["UpperArm_L", "LowerArm_L"], and
     /// each vertex gets skin weights from where it is at rest. `blend` is how many metres
-    /// around each joint share the two bones; left out, the length of the shorter bone. The part
+    /// around each joint share the two bones; left out, half the shorter bone. The part
     /// needs rings of vertices around each joint, so first cut it there with `loop_cut`
     /// (cylinders, boxes and capsules have none along their sides). Run it again after
     /// moving the part or the bones, or cutting it further.
