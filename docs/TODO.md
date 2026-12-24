@@ -136,7 +136,7 @@
 
 ## feat: FBX export
 
-- [ ] feat: export FBX with skeleton and clips
+- [x] feat: export FBX with skeleton and clips
   - Do: binary FBX in `ochre-export` (`fbxcel` writer or own minimal writer) with the content of the GLB export, including normals, skin weights and textures; mind FBX units (centimetres) and axis settings so size and facing match. Add it to CLI, MCP and the window. Test with Godot headless (it imports FBX) with the same assertions plus model height. Then try Unity 6000.6.0f1 in batch mode to check the import and write the result in docs/PROGRESS.md; a licence or batch failure is not a task failure. If correct import cannot be reached, remove the FBX code, state in `README.md` that only GLB is supported (Unity needs the glTFast package), leave a passing test file and finish the task.
   - Done when: Godot imports the FBX correctly, or FBX is cleanly dropped and documented.
   - Check: `cargo test -p ochre-export --test fbx`

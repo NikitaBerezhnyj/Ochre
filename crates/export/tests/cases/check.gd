@@ -1,4 +1,4 @@
-# Compares model.glb, as Godot loads it, with expected.json.
+# Compares the exported model, as Godot loads it, with expected.json.
 extends SceneTree
 
 var failed := false
@@ -14,11 +14,13 @@ func expect(ok: bool, what: String) -> void:
 
 func _initialize() -> void:
 	var expected: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://expected.json"))
-	var packed := load("res://model.glb") as PackedScene
-	var document := GLTFDocument.new()
-	var state := GLTFState.new()
-	if packed == null or document.append_from_file("res://model.glb", state) != OK:
-		printerr("ochre: model.glb did not load")
+	var path := "res://" + str(expected.model)
+	var packed := load(path) as PackedScene
+	var fbx := path.ends_with(".fbx")
+	var document: GLTFDocument = FBXDocument.new() if fbx else GLTFDocument.new()
+	var state: GLTFState = FBXState.new() if fbx else GLTFState.new()
+	if packed == null or document.append_from_file(path, state) != OK:
+		printerr("ochre: ", path, " did not load")
 		quit(1)
 		return
 	# The editor's import thins out keyframes and rounds off their corners, so exact poses
@@ -61,6 +63,10 @@ func check(scene: Node, expected: Dictionary, exact: bool) -> void:
 			triangles += instance.mesh.surface_get_arrays(s)[Mesh.ARRAY_INDEX].size() / 3
 			var material := instance.mesh.surface_get_material(s) as BaseMaterial3D
 			materials[material.resource_name] = material.albedo_color
+			# A painted part's material is named after the part too.
+			var finish: Array = expected.finish[material.resource_name.get_slice(" (", 0)]
+			expect(absf(material.roughness - finish[0]) < 0.01 and absf(material.metallic - finish[1]) < 0.01,
+				"%s has roughness %f and metallic %f, not %s" % [material.resource_name, material.roughness, material.metallic, finish])
 	expect(triangles == int(expected.triangles), "triangles: %d" % triangles)
 	expect(surfaces == int(expected.surfaces), "surfaces: %d" % surfaces)
 	expect(materials.size() == expected.materials.size(), "materials: %s" % [materials])
@@ -78,6 +84,13 @@ func check(scene: Node, expected: Dictionary, exact: bool) -> void:
 	var wanted_clips: Array = expected.clips.keys()
 	wanted_clips.sort()
 	expect(clips == wanted_clips, "clips: %s" % [clips])
+
+	# Before any clip is played, so the model is at rest.
+	var box := posed_box(meshes, skeleton)
+	var rest: Array = expected.rest
+	expect(absf(box.size.y - (rest[1][1] - rest[0][1])) < 0.002, "the model is %s m high" % box.size.y)
+	expect(box.position.distance_to(vector(rest[0])) < 0.002, "low corner %s, not %s" % [box.position, rest[0]])
+	expect(box.end.distance_to(vector(rest[1])) < 0.002, "high corner %s, not %s" % [box.end, rest[1]])
 
 	if expected.has("shading"):
 		check_shading(meshes, expected.shading)
@@ -106,7 +119,7 @@ func check(scene: Node, expected: Dictionary, exact: bool) -> void:
 				var bone := skeleton.find_bone(bones[i])
 				var head: Vector3 = skeleton.global_transform * skeleton.get_bone_global_pose(bone).origin
 				expect(head.distance_to(vector(pose.heads[i])) < 0.002, "%s: %s is at %s, not %s" % [at, bones[i], head, pose.heads[i]])
-			var box := posed_box(meshes, skeleton)
+			box = posed_box(meshes, skeleton)
 			expect(box.position.distance_to(vector(pose.bounds[0])) < 0.002, "%s: low corner %s, not %s" % [at, box.position, pose.bounds[0]])
 			expect(box.end.distance_to(vector(pose.bounds[1])) < 0.002, "%s: high corner %s, not %s" % [at, box.end, pose.bounds[1]])
 		var rotations := []
