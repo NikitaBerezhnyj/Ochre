@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::mesh_ops::{edges, is_convex, points, push_face, sub, unit};
 use crate::subdivide::MAX_FACES;
-use crate::{Error, Part};
+use crate::{Error, Part, skin};
 
 /// The edge a loop cut starts from.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -68,6 +68,8 @@ pub(crate) fn loop_cut(part: &mut Part, edge: &CutEdge, cuts: usize) -> Result<(
                 (1..=cuts)
                     .map(|i| {
                         let t = i as f32 / (cuts + 1) as f32;
+                        let mixed = skin::mix(part, &[(low, 1.0 - t), (high, t)]);
+                        part.weights.extend(mixed);
                         part.vertices
                             .push(std::array::from_fn(|a| from[a] + (to[a] - from[a]) * t));
                         part.vertices.len() - 1

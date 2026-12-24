@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use crate::mesh_ops::{add, drop_unused_vertices, edges, is_convex, mean, points, push_face};
-use crate::{Error, Part};
+use crate::{Error, Part, skin};
 
 type Vector = [f32; 3];
 
@@ -100,6 +100,16 @@ pub(crate) fn subdivide(part: &mut Part, flat: bool) -> Result<(), Error> {
         )));
     }
 
+    // Old vertices keep their weights; the new ones share those of their neighbours.
+    let edge_weights = list
+        .iter()
+        .filter_map(|e| skin::average(part, &[e.ends.0, e.ends.1]));
+    let face_weights = part
+        .faces
+        .iter()
+        .filter_map(|f| skin::average(part, &f.vertices));
+    let added: Vec<_> = edge_weights.chain(face_weights).collect();
+    part.weights.extend(added);
     part.vertices = vertices;
     for (f, side) in sides.iter().enumerate() {
         let corners = std::mem::take(&mut part.faces[f].vertices);
