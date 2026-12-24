@@ -64,6 +64,11 @@ pub struct PartView {
     rotation: [f32; 3],
     scale: [f32; 3],
     bone: Option<String>,
+    /// The chain a smoothly bending part follows, from the top down; empty otherwise.
+    bends: Vec<String>,
+    /// For a bending part, four bone indices and their shares for each corner.
+    joints: Vec<u16>,
+    weights: Vec<f32>,
     /// The sharp angle of a smoothly shaded part.
     smooth: Option<f32>,
     /// Three corners of three numbers per triangle, in model space.
@@ -292,12 +297,21 @@ fn parts(project: &Project) -> Vec<PartView> {
         let mut positions = Vec::new();
         let mut normals = Vec::new();
         let mut faces = Vec::new();
+        let mut joints = Vec::new();
+        let mut weights = Vec::new();
         for surface in surfaces.iter().filter(|s| s.part == part.name) {
             for triangle in &surface.triangles {
                 faces.push(surface.face);
                 for &corner in triangle {
                     positions.extend(surface.points[corner]);
                     normals.extend(surface.normals[corner]);
+                    if !part.weights.is_empty()
+                        && let Some((four, shares)) =
+                            project.vertex_skin(part, surface.vertices[corner])
+                    {
+                        joints.extend(four);
+                        weights.extend(shares);
+                    }
                 }
             }
         }
@@ -311,6 +325,13 @@ fn parts(project: &Project) -> Vec<PartView> {
             rotation: part.transform.rotation,
             scale: part.transform.scale,
             bone: part.bone.clone(),
+            bends: project
+                .bending_bones(part)
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            joints,
+            weights,
             smooth: part.smooth,
             positions,
             normals,
@@ -401,6 +422,23 @@ mod tests {
         assert!(document.view().parts.is_empty());
         document.redo();
         assert_eq!(document.view().parts.len(), 1);
+    }
+
+    #[test]
+    fn a_bending_part_comes_with_its_skin() {
+        let mut document = boxed();
+        document
+            .apply(&commands(
+                r#"[{"type":"add_bone","name":"Upper","head":[0,0.5,0]},
+                    {"type":"add_bone","name":"Lower","parent":"Upper","head":[0,0,0]},
+                    {"type":"loop_cut","name":"Body","edge":{"axis":"y","position":0}},
+                    {"type":"bend_part","name":"Body","bones":["Upper","Lower"]}]"#,
+            ))
+            .unwrap();
+        let part = &document.view().parts[0];
+        assert_eq!(part.bends, ["Upper", "Lower"]);
+        assert_eq!(part.joints.len(), part.positions.len() / 3 * 4);
+        assert_eq!(part.weights.len(), part.joints.len());
     }
 
     #[test]

@@ -128,6 +128,35 @@
   function attach(bone: string) {
     change([{ type: "set_part_bone", name: part.name, bone: bone || null }]);
   }
+
+  const childrenOf = (bone: string) => document.bones.filter((b) => b.parent === bone);
+  const descendants = (bone: string): string[] => childrenOf(bone).flatMap((b) => [b.name, ...descendants(b.name)]);
+  /** The bones a part on this one could bend down to. */
+  const below = $derived(part.bone ? descendants(part.bone) : []);
+
+  /** As far as the limb goes before it ends or branches. */
+  function limbEnd(bone: string): string {
+    const next = childrenOf(bone);
+    return next.length === 1 ? limbEnd(next[0].name) : bone === part.bone ? (next[0]?.name ?? bone) : bone;
+  }
+
+  /** The width typed for a part; the project keeps only the weights it gave. */
+  let typedWidth = $state<{ part: string; value: number } | null>(null);
+  const width = $derived(typedWidth?.part === part.name ? typedWidth.value : null);
+
+  function bend(end: string, blend: number | null) {
+    const bones = [end];
+    while (bones[0] !== part.bone) {
+      bones.unshift(document.bones.find((b) => b.name === bones[0])!.parent!);
+    }
+    change([{ type: "bend_part", name: part.name, bones, blend }]);
+  }
+
+  function widen(input: HTMLInputElement) {
+    const value = input.valueAsNumber;
+    typedWidth = value > 0 ? { part: part.name, value } : null;
+    bend(part.bends.at(-1)!, value > 0 ? value : null);
+  }
 </script>
 
 <h2>Part</h2>
@@ -240,6 +269,39 @@
   {#if !document.bones.length}
     <p>This project has no bones yet.</p>
   {/if}
+  {#if part.bone}
+    <button
+      class="bend"
+      title={below.length
+        ? "Make one continuous arm or leg bend at its joints (skin weights)"
+        : "Choose a bone with another below it, such as an upper arm or leg"}
+      aria-pressed={part.bends.length > 0}
+      disabled={!below.length && !part.bends.length}
+      onclick={() => (part.bends.length ? attach(part.bone!) : bend(limbEnd(part.bone!), width))}
+    >
+      Bend smoothly
+    </button>
+  {/if}
+  {#if part.bends.length}
+    <label for="bend-end" title="The last bone the part reaches">Bends down to</label>
+    <select id="bend-end" value={part.bends.at(-1)} onchange={(event) => bend(event.currentTarget.value, width)}>
+      {#each below as bone (bone)}
+        <option value={bone}>{bone}</option>
+      {/each}
+    </select>
+    <label for="bend-width" title="How far around each joint the part curves, in metres">Curve length</label>
+    <input
+      id="bend-width"
+      type="number"
+      min="0"
+      step="0.01"
+      placeholder="Automatic"
+      title="Longer curves are softer. Leave empty to fit the bones."
+      value={width}
+      onchange={(event) => widen(event.currentTarget)}
+      onkeydown={(event) => event.key === "Enter" && event.currentTarget.blur()}
+    />
+  {/if}
 </div>
 
 <style>
@@ -260,7 +322,8 @@
     margin: 0 8px 16px;
   }
 
-  .pair button[aria-pressed="true"] {
+  .pair button[aria-pressed="true"],
+  .bend[aria-pressed="true"] {
     background: var(--high);
     box-shadow: inset 0 0 0 1px var(--accent);
   }

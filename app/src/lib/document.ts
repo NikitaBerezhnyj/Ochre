@@ -9,6 +9,11 @@ export type Part = {
   rotation: Vector;
   scale: Vector;
   bone: string | null;
+  /** The chain a smoothly bending part follows, from the top down; empty otherwise. */
+  bends: string[];
+  /** For a bending part, four bone indices and their shares for each corner. */
+  joints: number[];
+  weights: number[];
   /** The sharp angle of a smoothly shaded part. */
   smooth: number | null;
   positions: number[];
