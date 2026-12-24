@@ -22,4 +22,4 @@ Facts for later sessions that the code does not show.
 - This machine has no `Win32_PerfRawData_PerfProc_Process` WMI class; read the private working set with `K32GetProcessMemoryInfo` (`PROCESS_MEMORY_COUNTERS_EX2`).
 - To run a second window next to the user's (their `tauri dev`), give it its own `WEBVIEW2_USER_DATA_FOLDER`, or it joins the running WebView2 processes and ignores the debugging port.
 - Godot's editor import compresses meshes (positions are quantised, and normals bend badly when the GLB has no tangents or UVs); loading with `GLTFDocument` does not, so check vertex data on both.
-- The window does not show paint yet: `Surface` carries no UVs; `Project::textures()` gives the image and, per face id, UVs in the order of the surface's points. Baking is done anew on each call.
+- Paint bakes anew on each call. The window caches each part's texture in `Document` and fetches the pixels apart from the part data; `ochre-core` is built with optimisation in dev builds because a brush drag bakes on every step.
